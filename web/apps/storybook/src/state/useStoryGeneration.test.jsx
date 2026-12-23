@@ -7,7 +7,7 @@ afterEach(cleanup)
 
 const setup = (overrides = {}) => {
   const api = {
-    writeStory: vi.fn().mockResolvedValue('Page one.\nPage two.'),
+    writeStory: vi.fn().mockResolvedValue([{ reply: 'Page one.', narration: '[whispers] Page one.' }, { reply: 'Page two.', narration: 'Page two.' }]),
     drawPage: vi.fn().mockResolvedValue('raw-picture'),
     saveStory: vi.fn().mockResolvedValue({}),
     ...overrides
@@ -35,7 +35,7 @@ describe('story generation', () => {
       id: 'story-id',
       title: 'A moon garden',
       thumbnail: 'raw-picture-200',
-      pages: [{ reply: 'Page one.', image: 'raw-picture-400' }, { reply: 'Page two.', image: 'raw-picture-400' }]
+      pages: [{ reply: 'Page one.', narration: '[whispers] Page one.', image: 'raw-picture-400' }, { reply: 'Page two.', narration: 'Page two.', image: 'raw-picture-400' }]
     }))
     expect(onSaved).toHaveBeenCalledOnce()
   })

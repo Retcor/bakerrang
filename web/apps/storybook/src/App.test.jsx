@@ -33,7 +33,7 @@ const story = {
   title: 'The Lantern Fox',
   createdAt: '2026-09-22T00:00:00.000Z',
   thumbnail: null,
-  pages: [{ reply: 'First page.', image: null }, { reply: 'The end.', image: 'picture' }]
+  pages: [{ reply: 'First page.', image: null }, { reply: 'Second page.', image: 'picture' }]
 }
 
 const renderRoute = (route = '/') => render(<MemoryRouter initialEntries={[route]}><AuthBoundary><StoryRoutes /></AuthBoundary></MemoryRouter>)
@@ -52,7 +52,7 @@ beforeEach(() => {
     api: {}
   }
   generationState = { state: { phase: 'idle', idea: '', total: 0, done: [], pages: [] }, start: vi.fn(), retrySave: vi.fn(), reset: vi.fn() }
-  narrationState = { playing: false, stop: vi.fn(), chunks: ['First page.'], chunkIndex: -1, loadVoices: vi.fn(), start: vi.fn(), voicesStatus: 'idle', voices: null, error: null }
+  narrationState = { status: 'idle', stop: vi.fn(), pause: vi.fn(), resume: vi.fn(), loadVoices: vi.fn(), start: vi.fn(), voicesStatus: 'idle', voices: null, error: null }
   sessionStorage.clear()
   localStorage.clear()
 })
@@ -150,5 +150,53 @@ describe('read aloud menu', () => {
       expect(screen.getByText(expected)).not.toBeNull()
       view.unmount()
     }
+  })
+})
+
+describe('read aloud playback controls', () => {
+  const setup = (status) => {
+    const narration = { ...narrationState, status, voicesStatus: 'ready', voices: [{ id: 'v1', name: 'My voice' }] }
+    render(<ReadAloud narration={narration} />)
+    return narration
+  }
+
+  it('offers a cancellable starting state without the voice menu', async () => {
+    const narration = setup('loading')
+    expect(screen.queryByRole('menu')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: /Starting… cancel/ }))
+    expect(narration.stop).toHaveBeenCalled()
+  })
+
+  it('pauses while playing and works from the keyboard', async () => {
+    const narration = setup('playing')
+    await userEvent.tab()
+    await userEvent.keyboard('{Enter}')
+    expect(narration.pause).toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Stop reading' })).toBeNull()
+  })
+
+  it('resumes or stops while paused, keeping focus on the main button', async () => {
+    const narration = setup('paused')
+    await userEvent.click(screen.getByRole('button', { name: 'Resume' }))
+    expect(narration.resume).toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Stop reading' }))
+    expect(narration.stop).toHaveBeenCalled()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Resume' }))
+  })
+
+  it('starts the chosen voice from the menu', async () => {
+    const narration = setup('idle')
+    await userEvent.click(screen.getByRole('button', { name: 'Read aloud' }))
+    await userEvent.click(screen.getByRole('menuitemradio', { name: 'My voice' }))
+    expect(narration.start).toHaveBeenCalledWith('v1')
+  })
+
+  it('shows the whole page as one block without tags', async () => {
+    storiesState.getStory.mockResolvedValue({ ...story, pages: [{ reply: '[whispers] One. Two.', image: null }] })
+    narrationState.status = 'playing'
+    renderRoute('/story/story-1/1')
+    const text = await screen.findByText('One. Two.')
+    expect(text.tagName).toBe('P')
+    expect(screen.queryByText(/\[whispers\]/)).toBeNull()
   })
 })

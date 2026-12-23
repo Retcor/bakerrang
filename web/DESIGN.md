@@ -1292,8 +1292,8 @@ serif text, never from texture. There is no leather, no paper grain, no page cur
 - **Page Ink / Page Ink 2 / Page Ink 3** (`#ece4d8` / `#c2b8aa` / `#978d80` dark;
   `#221e19` / `#51493f` / `#756b5f` light): story text, secondary text (first lines, captions) and
   muted text (folios, running heads, meta, placeholders).
-- **Page Dim** (`#8a8174` / `#8c8274`): the colour of the not-yet-spoken text while a page is read
-  aloud. The current chunk returns to Page Ink.
+- **Page Dim** (`#8a8174` / `#8c8274`): a dimmed page text colour, currently unused (it marked unspoken
+  text while narration was played in chunks).
 
 **The Reading Layer Rule.** Pages are a product-scoped tonal plane over the shared desk. Only the
 leaf (library contents) and the spread (reader, compose, welcome) carry Page colours and Page Ink.
@@ -1396,8 +1396,9 @@ control radius. On phone the spread and the plate go to 0 radius because they ar
 - **Compose recto:** the idea field is a Literata textarea with only a bottom hairline, which turns
   into a gold-text underline on focus. Generation is shown as a stepped list (a spinner, then
   done/error) plus a row of square page slots on the verso that fill as each real picture arrives.
-- **Narration:** while a page is read aloud, spoken chunks advance, so the unread text is Page Dim
-  and the current chunk is Page Ink.
+- **Narration:** a page is read aloud as one piece and its text stays in Page Ink throughout; there is
+  no highlight. The Read aloud button becomes Starting… (press to cancel), then Pause, then Resume with
+  a square Stop button beside it. Stop returns to Read aloud and its voice menu.
 
 ### Do's and Don'ts (Story Book)
 

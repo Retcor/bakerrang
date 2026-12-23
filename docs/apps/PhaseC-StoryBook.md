@@ -200,14 +200,14 @@ FakeDb harness.
 | **C3 Summary list** | `GET /storybook?view=summary` → exact contract in **§5.7** (id, title, createdAt, pageCount, excerpt, the existing stored `thumbnail`; no page images). Any other `view` value, or none → the existing full response. | Library payload (D6) without schema change. | Default `GET /storybook` (no `view`) unchanged. |
 | **C4 Rename** | `PATCH /storybook/:id` body `{title}` (trimmed 1..120) → owner-checked merge of `title` only → 200 updated summary; 404 if not owner/missing; 400 on invalid. | Rename from the library without downloading pages; avoids re-sending the whole doc. | Legacy keeps re-POSTing (still valid under C1). |
 
-No changes to `/chat/gpt/*` or `/text/to/speech/*`. No new collections, indexes, or Cloud Storage.
+No changes to `/chat/gpt/*` or `/text/to/speech/*` in Phase C itself (page narration, §5.5, came later). No new collections, indexes, or Cloud Storage.
 `where('userId','==',…)` stays a single-field auto-index; sorting stays client-side (newest first by `createdAt`).
 
 ### 5.3 Client data layer (Story Book app)
 - `src/api/stories.js` — thin wrappers over the shared `apiClient`: `listStories()` (summary view),
   `getStory(id)`, `saveStory(story)`, `renameStory(id,title)`, `deleteStory(id)`,
   `writeStory(idea, {signal})` (text), `drawPage(prev, text, {signal})` (image, `''` ⇒ no picture),
-  `listVoices()`, `narrationUrl(voiceId, text)` (string only — played by `<audio>`).
+  `listVoices()`, `narrationUrl(storyId, page, voiceId)` (string only — played by `<audio>`).
   All query strings via `encodeURIComponent`.
 - **Server state** in a small `StoriesProvider` (React context, no new dependency): summary list cache,
   per-id story cache (LRU of the last ~5 opened, images are large), and mutation helpers that update both
@@ -237,12 +237,25 @@ State machine: `idle → writing → drawing{total, done[]} → saving → saved
    for confirmation. Unmount aborts in-flight fetches (server-side work may still complete; nothing is saved).
 
 ### 5.5 Narration (`useNarration`)
-Same chunking rule as legacy (sentence groups ≤ 220 chars). One `<audio>` element; `src` =
-`narrationUrl(voice, chunk)`; `ended` → next chunk; `error` → error state (popover message + retry).
-Stops on page change, story change, unmount, or Pause. The current chunk index drives the text highlight
-(non-current chunks dim to `--page-dim`). Voices load lazily on first open; default = `sb.voice` if still
-present, else `isPrimary`, else first. Audio is **never cached** (no SW route; plain network media).
-`<audio>` cross-origin GET works today: same-site cookie + the API's `crossOriginResourcePolicy: cross-origin`.
+One streamed audio per page (this replaced the legacy ~220-character chunks, which paused between requests).
+
+- **Writing:** `POST /chat/gpt/story` with `format: 'narrated'` returns `{pages:[{reply, narration}]}` (gpt-4.1,
+  strict JSON schema). `narration` carries ElevenLabs audio tags from the allowlist in
+  `server/domain/narration.js`; `reply` is the same text without them and is all that is ever displayed.
+  Without `format`, the route still returns plain text for cached copies of the older app.
+- **Saving:** pages may carry `narration` (≤ 6000 chars, re-sanitised to the allowlist). The summary view never
+  contains tags.
+- **Playing:** `POST /storybook/:id/narration-tokens` `{voiceId, page}` (1-based; story and voice must be owned)
+  returns a 5-minute encrypted URL. `GET /storybook/narration/:token` re-checks ownership and streams
+  `eleven_v4` MP3 (`stability 0.5`, `similarity_boost 0.75`). Stories without `narration` are read from the
+  cleaned `reply`. A client disconnect aborts the provider request. Tokens are redacted from access logs.
+- **Client:** one `<audio>` element per page. States: idle, loading (cancellable), playing, paused, plus error.
+  Pause keeps the position; the paused state offers Resume and Stop (Stop returns to the voice menu). Narration
+  stops on page change, story change, unmount and end of audio. The page stays normally lit; there is no
+  text highlighting. Voices load lazily on first open; default = `sb.voice` if still present, else
+  `isPrimary`, else first. Audio is **never cached** (no SW route; plain network media).
+- **Deploy order:** the API must be deployed **before** the Story Book web app, which needs the narrated story
+  response and the narration routes.
 
 ### 5.6 Story text rendering
 Plain text only: each page's `reply` rendered as a paragraph; strip a leading `#`-heading marker and
@@ -353,7 +366,7 @@ web/apps/storybook/
     compose/ComposePage.jsx, IdeaField.jsx, GenerationSteps.jsx, PictureSlots.jsx
     reader/ReaderPage.jsx, Spread.jsx, Plate.jsx, StoryText.jsx, PageRule.jsx, ReadAloud.jsx, EndOfStory.jsx
     common/ConfirmDialog.jsx, Welcome.jsx, NotFound.jsx, Offline.jsx
-    text.js               splitPages, deriveTitle, cleanStoryText, chunkText (pure, unit-tested)
+    text.js               deriveTitle, cleanStoryText (pure, unit-tested)
 ```
 
 ### 6.1 Routes
@@ -571,7 +584,7 @@ The legacy `/storybook` route is removed only at the approved Phase F/G retireme
 5. Generate → real progress → story auto-saved → reader opens page 1; the new story appears in legacy `/storybook` too.
 6. A picture failure yields a saved story with a typographic verso for that page; a text failure saves nothing and keeps the idea; a save failure offers retry and guards leaving.
 7. Reader: spread ≥ 1000 px, single page below; ←/→, edge arrows, page rule, swipe all turn pages; page is in the URL.
-8. Read aloud plays the current page in the chosen cloned voice with highlighting, stops on page turn; no-voices and error states as comped.
+8. Read aloud plays the current page in the chosen cloned voice with pause and resume, stops on page turn; no-voices and error states as comped.
 9. Rename (inline) and Delete (confirm) work from library and reader; changes visible in legacy.
 10. `POST /storybook` with another user's id → 404, document unchanged (test); legacy save/rename still 200.
 11. Light/dark/system correct with no flash; theme change persists via `/account/preferences`.
@@ -586,10 +599,10 @@ The legacy `/storybook` route is removed only at the approved Phase F/G retireme
   validation 400s, 413 mapping; all §5.8 cross-user cases; C2 owner/foreign/missing; C3 summary shape per §5.7 (no images, excerpt/pageCount,
   legacy docs); C4 rename owner/foreign/invalid; legacy full `GET` unchanged; OAuth target + CORS origin tests.
 - **Registry:** `resolveDestinations` table/override tests; no destination `VITE_*_URL` in deploy workflows (§6.5).
-- **Pure units (Vitest):** `splitPages`, `deriveTitle`, `cleanStoryText`, `chunkText` (parity with legacy),
+- **Pure units (Vitest):** `deriveTitle`, `cleanStoryText` (incl. tag stripping),
   image-size guard step-down, reading-position store (storage throwing).
 - **Hooks (Vitest + fake fetch/timers):** `useStoryGeneration` transitions incl. partial image failure, write
-  failure, save failure + retry, abort on unmount; `useNarration` chunk sequencing, stop on page change,
+  failure, save failure + retry, abort on unmount; `useNarration` states, pause/resume, stop on page change,
   audio error; `StoriesProvider` optimistic rename/delete rollback.
 - **Components (Testing Library, behavior not snapshots):** auth gate (loading/anon/authed + `sb.return`),
   library states + menu actions, compose submit (Enter/Shift+Enter/disabled), reader navigation (keys,

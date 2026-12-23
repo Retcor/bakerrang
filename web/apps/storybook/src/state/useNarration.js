@@ -1,26 +1,32 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { chunkText } from '../text.js'
 
 const readVoice = (storage) => {
   try { return storage.getItem('sb.voice') } catch { return null }
 }
 
-export const useNarration = ({ api, storyId, page, text, audioFactory = () => new Audio(), storage = globalThis.localStorage }) => {
+const playbackError = () => new Error('Could not read this page aloud')
+
+// status: idle -> loading (pressed play, no audio yet) -> playing <-> paused.
+// A failure returns to idle with `error` set.
+export const useNarration = ({ api, storyId, page, audioFactory = () => new Audio(), storage = globalThis.localStorage }) => {
   const [voices, setVoices] = useState(null)
   const [voicesStatus, setVoicesStatus] = useState('idle')
   const [voiceId, setVoiceId] = useState(() => readVoice(storage))
-  const [playing, setPlaying] = useState(false)
-  const [chunkIndex, setChunkIndex] = useState(-1)
+  const [status, setStatus] = useState('idle')
   const [error, setError] = useState(null)
   const audioRef = useRef(null)
+  const requestRef = useRef(null)
   const playbackRef = useRef(0)
-  const chunks = chunkText(text)
 
   const cancel = useCallback((updateState) => {
     playbackRef.current += 1
+    requestRef.current?.abort()
+    requestRef.current = null
     const audio = audioRef.current
     audioRef.current = null
     if (audio) {
+      audio.onplaying = null
+      audio.onpause = null
       audio.onended = null
       audio.onerror = null
       audio.pause()
@@ -29,13 +35,25 @@ export const useNarration = ({ api, storyId, page, text, audioFactory = () => ne
       audio.load?.()
     }
     if (updateState) {
-      setPlaying(false)
-      setChunkIndex(-1)
+      setStatus('idle')
       setError(null)
     }
   }, [])
 
   const stop = useCallback(() => cancel(true), [cancel])
+
+  const fail = useCallback((nextError) => {
+    cancel(true)
+    setError(nextError)
+  }, [cancel])
+
+  // play() rejects with AbortError when a pause overtakes it, which is not a failure.
+  const play = useCallback((audio, playback) => {
+    Promise.resolve(audio.play()).catch((nextError) => {
+      if (playback !== playbackRef.current || nextError?.name === 'AbortError') return
+      fail(nextError)
+    })
+  }, [fail])
 
   const loadVoices = useCallback(async () => {
     if (voicesStatus === 'ready') return voices
@@ -54,51 +72,46 @@ export const useNarration = ({ api, storyId, page, text, audioFactory = () => ne
     }
   }, [api, storage, voices, voicesStatus])
 
-  const playChunk = useCallback(async (index, selectedVoice, playback) => {
-    if (playback !== playbackRef.current) return
-    if (!chunks[index]) {
-      stop()
-      return
-    }
+  const start = useCallback(async (selectedVoice = voiceId) => {
+    if (!selectedVoice) return
+    try { storage.setItem('sb.voice', selectedVoice) } catch {}
+    setVoiceId(selectedVoice)
+    stop()
+    const playback = playbackRef.current
+    const controller = new AbortController()
+    requestRef.current = controller
+    setStatus('loading')
     let source
     try {
-      source = await api.narrationUrl(selectedVoice, chunks[index])
+      source = await api.narrationUrl(storyId, page, selectedVoice, { signal: controller.signal })
     } catch (nextError) {
-      if (playback !== playbackRef.current) return
-      stop()
-      setError(nextError)
+      if (playback === playbackRef.current) fail(nextError)
       return
     }
     if (playback !== playbackRef.current) return
     const audio = audioFactory()
     audioRef.current = audio
-    setChunkIndex(index)
-    setPlaying(true)
-    setError(null)
+    const current = () => playback === playbackRef.current
     audio.src = source
-    audio.onended = () => {
-      if (playback !== playbackRef.current || audioRef.current !== audio) return
-      playChunk(index + 1, selectedVoice, playback).catch(() => {})
-    }
-    audio.onerror = () => {
-      if (playback !== playbackRef.current || audioRef.current !== audio) return
-      stop()
-      setError(new Error('Could not read this page aloud'))
-    }
-    Promise.resolve(audio.play()).catch((nextError) => {
-      if (playback !== playbackRef.current || audioRef.current !== audio) return
-      stop()
-      setError(nextError)
-    })
-  }, [api, audioFactory, chunks, stop])
+    audio.onplaying = () => { if (current()) setStatus('playing') }
+    // Also covers pauses we did not ask for, such as media keys or an unplugged headset.
+    audio.onpause = () => { if (current() && !audio.ended) setStatus('paused') }
+    audio.onended = () => { if (current()) stop() }
+    audio.onerror = () => { if (current()) fail(playbackError()) }
+    play(audio, playback)
+  }, [api, audioFactory, fail, page, play, stop, storage, storyId, voiceId])
 
-  const start = useCallback((selectedVoice = voiceId) => {
-    if (!selectedVoice) return
-    try { storage.setItem('sb.voice', selectedVoice) } catch {}
-    setVoiceId(selectedVoice)
-    stop()
-    playChunk(0, selectedVoice, playbackRef.current).catch(() => {})
-  }, [playChunk, stop, storage, voiceId])
+  const pause = useCallback(() => {
+    if (!audioRef.current) return
+    audioRef.current.pause()
+    setStatus('paused')
+  }, [])
+
+  const resume = useCallback(() => {
+    if (!audioRef.current) return
+    setStatus('playing')
+    play(audioRef.current, playbackRef.current)
+  }, [play])
 
   useEffect(() => {
     stop()
@@ -106,5 +119,5 @@ export const useNarration = ({ api, storyId, page, text, audioFactory = () => ne
 
   useEffect(() => () => cancel(false), [cancel])
 
-  return { voices, voicesStatus, voiceId, playing, chunkIndex, chunks, error, loadVoices, start, stop }
+  return { voices, voicesStatus, voiceId, status, error, loadVoices, start, pause, resume, stop }
 }

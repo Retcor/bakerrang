@@ -1,8 +1,11 @@
-export const splitPages = (text) => String(text || '').split('\n').map((page) => page.trim()).filter(Boolean)
-
+// Also drops [audio tags]: the server already strips them from `reply`, and this
+// keeps one from ever being shown.
 export const cleanStoryText = (text) => String(text || '')
   .replace(/^\s*#{1,6}\s+/, '')
   .replace(/\*\*|__|\*|_/g, '')
+  .replace(/\[[^[\]]*\]/g, '')
+  .replace(/[ \t]+/g, ' ')
+  .replace(/ (?=[.,!?;:…])/g, '')
   .trim()
 
 export const deriveTitle = (idea) => {
@@ -13,18 +16,4 @@ export const deriveTitle = (idea) => {
   const slice = capitalized.slice(0, 80)
   const boundary = slice.lastIndexOf(' ')
   return (boundary > 0 ? slice.slice(0, boundary) : slice).trim()
-}
-
-export const chunkText = (text, maxLength = 220) => {
-  const sentences = cleanStoryText(text).match(/[^.!?]+[.!?”]*\s*/g) || [cleanStoryText(text)]
-  const chunks = []
-  let current = ''
-  for (const sentence of sentences) {
-    if (current && (current + sentence).length > maxLength) {
-      chunks.push(current.trim())
-      current = sentence
-    } else current += sentence
-  }
-  if (current.trim()) chunks.push(current.trim())
-  return chunks
 }
