@@ -1216,7 +1216,8 @@ input {
 }
 
 /* The switch's name says enough in a bar; its hint stays for screen readers. */
-.sb-sharedbar .sb-keep small {
+.sb-sharedbar .sb-keep small,
+.sb-pagebar__switches .sb-keep small {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -1717,12 +1718,6 @@ input {
     justify-self: end;
   }
 
-  .sb-sharedbar__controls {
-    order: 2;
-    grid-column: 1 / -1;
-    justify-content: flex-start;
-  }
-
   .sb-readingbar__title,
   .sb-desktop-only,
   .sb-saved {
@@ -1757,6 +1752,17 @@ input {
 
   .sb-pagebar .sb-aloud-menu {
     margin-left: auto;
+  }
+
+  .sb-pagebar__switches {
+    position: relative;
+    display: flex;
+    gap: 0 18px;
+    margin-left: auto;
+  }
+
+  .sb-pagebar__switches + .sb-aloud-menu {
+    margin-left: 12px;
   }
 
   .sb-pagebar .sb-popover {
@@ -1805,6 +1811,27 @@ input {
 }
 
 @media (max-width: 640px) {
+  /* The switches take a row of their own above the page controls. */
+  .sb-reader.has-switches {
+    padding-bottom: calc(105px + env(safe-area-inset-bottom));
+  }
+
+  .sb-reader.has-switches .sb-pagebar {
+    flex-wrap: wrap;
+  }
+
+  .sb-pagebar__switches {
+    flex-basis: 100%;
+    order: -1;
+    justify-content: space-between;
+    margin: 0;
+    padding: 0 6px;
+  }
+
+  .sb-pagebar__switches + .sb-aloud-menu {
+    margin-left: auto;
+  }
+
   .sb-styles__grid {
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }

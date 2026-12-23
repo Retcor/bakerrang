@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises'
 import axios from 'axios'
 import { db } from '../client/firestoreClient.js'
 import { toVoiceRecord } from '../domain/voice.js'
@@ -38,11 +39,17 @@ export const convertTextToSpeech = async (input, voice = 'MjGS5hZkkMThMX72MRqu')
   return httpClient(url, options)
 }
 
+// A reading is saved in one Firestore document, so longer text gets a lower bitrate.
+const narrationFormat = (text) => {
+  if (text.length <= 700) return 'mp3_44100_96'
+  return text.length <= 1200 ? 'mp3_44100_64' : 'mp3_44100_32'
+}
+
 // One request for a whole story page. v4 reads [audio tags] as directions and
 // takes no style or speed setting. The response is newline-delimited JSON with
 // base64 audio and per-character timing (see narrationStream.js).
-export const streamStoryNarration = async (text, voice, { signal, outputFormat = 'mp3_44100_128' } = {}) => httpClient(
-  `${baseUrl}/v1/text-to-speech/${voice}/stream/with-timestamps?output_format=${outputFormat}`,
+export const streamStoryNarration = async (text, voice, { signal } = {}) => httpClient(
+  `${baseUrl}/v1/text-to-speech/${voice}/stream/with-timestamps?output_format=${narrationFormat(text)}`,
   {
     method: 'POST',
     headers: {
@@ -59,6 +66,27 @@ export const streamStoryNarration = async (text, voice, { signal, outputFormat =
     }
   }
 )
+
+// One sound effect or background loop, whole. A busy provider gets one more try.
+export const generateSound = async ({ text, seconds, loop, signal }) => {
+  const request = () => httpClient(`${baseUrl}/v1/sound-generation?output_format=mp3_44100_96`, {
+    method: 'POST',
+    headers: { accept: 'audio/mpeg', 'content-type': 'application/json', 'xi-api-key': apiKey },
+    responseType: 'arraybuffer',
+    timeout: 30000,
+    signal,
+    data: { text, duration_seconds: seconds, loop, prompt_influence: 0.5, model_id: 'eleven_text_to_sound_v3' }
+  })
+  let response
+  try {
+    response = await request()
+  } catch (error) {
+    if (error.response?.status !== 429) throw error
+    await delay(1000, undefined, { signal })
+    response = await request()
+  }
+  return Buffer.from(response.data)
+}
 
 export class VoiceNotFoundError extends Error {
   constructor () { super('Voice not found'); this.name = 'VoiceNotFoundError' }
@@ -217,6 +245,8 @@ export const deleteVoice = async (userId, voiceId) => {
   }
   await forgetVoiceRecordings(firestore, userId, voiceId)
   await voices().doc(voiceId).delete()
+  // Again for a reading saved in between. Nothing can be saved from here on.
+  await forgetVoiceRecordings(firestore, userId, voiceId).catch(() => {})
 }
 
 export const getDeepgramTranscription = async (audioBase64, lang) => {

@@ -15,6 +15,7 @@ import { Icon } from './components/Icon.jsx'
 import { ReadAloud } from './components/ReadAloud.jsx'
 import { ReadingSpread, usePageTurning } from './components/ReadingSpread.jsx'
 import { ShareDialog } from './components/ShareDialog.jsx'
+import { NewSoundsDialog } from './components/NewSoundsDialog.jsx'
 import { SharedStory } from './SharedStory.jsx'
 
 export { ReadAloud }
@@ -79,23 +80,24 @@ const Welcome = () => {
   )
 }
 
-const StoryMenu = ({ story, onShare, onRename, onDelete }) => {
+const StoryMenu = ({ story, onShare, onRename, onDelete, onNewSounds }) => {
   const [open, setOpen] = useState(false)
   const dismiss = useCallback(() => setOpen(false), [])
   const ref = useDismiss({ open, onDismiss: dismiss })
   const triggerRef = useRef(null)
   // Focus goes to the trigger first, so the dialog can hand it back on closing.
-  const share = () => {
+  const openDialog = (show) => {
     setOpen(false)
     triggerRef.current?.focus()
-    onShare()
+    show()
   }
   return (
     <div className={`sb-menu ${open ? 'is-open' : ''}`} ref={ref}>
       <IconButton ref={triggerRef} className='sb-menu__trigger' aria-label={`Options for ${story.title}`} aria-expanded={open} aria-haspopup='true' onClick={() => setOpen(!open)}><Icon name='more' /></IconButton>
       <div className='sb-popover' role='menu'>
-        <button role='menuitem' onClick={share}><Icon name='share' />Share</button>
+        <button role='menuitem' onClick={() => openDialog(onShare)}><Icon name='share' />Share</button>
         <button role='menuitem' onClick={() => { setOpen(false); onRename() }}><Icon name='pencil' />Rename</button>
+        {onNewSounds && <button role='menuitem' onClick={() => openDialog(onNewSounds)}><Icon name='sounds' />New sounds</button>}
         <div className='sb-popover__rule' />
         <button className='is-danger' role='menuitem' onClick={() => { setOpen(false); onDelete() }}><Icon name='trash' />Delete story</button>
       </div>
@@ -276,6 +278,8 @@ const Reader = () => {
   const [status, setStatus] = useState('loading')
   const [renaming, setRenaming] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [renewing, setRenewing] = useState(false)
+  const closeSounds = useCallback(() => setRenewing(false), [])
   const [direction, setDirection] = useState('')
 
   useEffect(() => {
@@ -305,7 +309,7 @@ const Reader = () => {
     narration.stop()
     navigate(`/story/${id}/${next}`)
   }, [id, navigate, narration, page, total])
-  const gestures = usePageTurning({ page, turn, disabled: deleting || sharing })
+  const gestures = usePageTurning({ page, turn, disabled: deleting || sharing || renewing })
 
   if (status === 'loading') return <div className='sb-page'><ReadingBar title='' /><main className='sb-reader-loading' aria-label='Loading story'><i /></main></div>
   if (status === 'not-found') return <NotFound story />
@@ -315,11 +319,19 @@ const Reader = () => {
     const summary = await renameStory(story.id, title)
     setStory((value) => ({ ...value, title: summary.title }))
   }
+  const newSounds = () => {
+    narration.stop()
+    setRenewing(true)
+  }
+  const soundsMade = () => {
+    narration.forgetSounds()
+    narration.setSounds(true)
+  }
   const remove = async () => { await deleteStory(story.id); navigate('/', { replace: true, state: { deleted: story.title } }) }
 
   return (
     <div className='sb-page sb-reader' {...gestures}>
-      <ReadingBar title={story.title} saved={location.state?.saved} renaming={renaming} story={story} onShare={() => setSharing(true)} onRename={() => setRenaming(true)} onCancelRename={() => setRenaming(false)} onSaveRename={saveRename} onDelete={() => setDeleting(true)} narration={narration} />
+      <ReadingBar title={story.title} saved={location.state?.saved} renaming={renaming} story={story} onShare={() => setSharing(true)} onRename={() => setRenaming(true)} onCancelRename={() => setRenaming(false)} onSaveRename={saveRename} onDelete={() => setDeleting(true)} onNewSounds={newSounds} narration={narration} />
       <ReadingSpread
         storyKey={id}
         title={story.title}
@@ -334,11 +346,12 @@ const Reader = () => {
       />
       {deleting && <ConfirmDialog story={story} onCancel={() => setDeleting(false)} onConfirm={remove} />}
       {sharing && <ShareDialog storyId={story.id} title={story.title} api={api} accountUrl={destinations.account.url} onShareChange={updateShare} onClose={closeShare} />}
+      {renewing && <NewSoundsDialog title={story.title} make={(options) => api.makeSounds(story.id, { replace: true, ...options })} onMade={soundsMade} onClose={closeSounds} />}
     </div>
   )
 }
 
-const ReadingBar = ({ title, saved, renaming, story, onShare, onRename, onCancelRename, onSaveRename, onDelete, narration }) => <header className='sb-readingbar'><div className='sb-readingbar__inner'><div className='sb-readingbar__left'><Link to='/' className='sb-back'><Icon name='back' />Stories</Link>{saved && <span className='sb-saved'><Icon name='check' />Saved to your library</span>}</div>{renaming ? <RenameField story={story} onCancel={onCancelRename} onSave={onSaveRename} /> : <div className='sb-readingbar__title'>{title}</div>}<div className='sb-readingbar__right'>{narration && <span className='sb-desktop-only'><ReadAloud narration={narration} /></span>}{story && <StoryMenu story={story} onShare={onShare} onRename={onRename} onDelete={onDelete} />}<span className='sb-desktop-only'><AppSwitcher destinations={destinations} current='storybook' /></span><AccountMenu destinations={destinations} themeControl /></div></div></header>
+const ReadingBar = ({ title, saved, renaming, story, onShare, onRename, onCancelRename, onSaveRename, onDelete, onNewSounds, narration }) => <header className='sb-readingbar'><div className='sb-readingbar__inner'><div className='sb-readingbar__left'><Link to='/' className='sb-back'><Icon name='back' />Stories</Link>{saved && <span className='sb-saved'><Icon name='check' />Saved to your library</span>}</div>{renaming ? <RenameField story={story} onCancel={onCancelRename} onSave={onSaveRename} /> : <div className='sb-readingbar__title'>{title}</div>}<div className='sb-readingbar__right'>{narration && <span className='sb-desktop-only'><ReadAloud narration={narration} /></span>}{story && <StoryMenu story={story} onShare={onShare} onRename={onRename} onDelete={onDelete} onNewSounds={onNewSounds} />}<span className='sb-desktop-only'><AppSwitcher destinations={destinations} current='storybook' /></span><AccountMenu destinations={destinations} themeControl /></div></div></header>
 
 const NotFound = ({ story = false }) => <div className='sb-page'><AppBar /><main className='sb-desk'><article className='sb-leaf sb-lost'><h1>{story ? 'This story isn’t in your library.' : 'That page has wandered off.'}</h1><p>{story ? 'It may have been deleted, or the link belongs to someone else’s account.' : 'There’s no Story Book page at this address.'}</p><Link className='br-button br-button--ghost' to='/'><Icon name='back' />Back to stories</Link></article></main></div>
 

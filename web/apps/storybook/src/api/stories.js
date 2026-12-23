@@ -32,11 +32,14 @@ export const createStoriesApi = ({ apiClient, apiBaseUrl }) => ({
     return joinApiUrl(apiBaseUrl, payload.url)
   },
   narrationTimings: (audioUrl, { signal } = {}) => apiClient.getJson(`${audioUrl}/timings`, { signal }),
+  getSounds: async (id, { signal } = {}) => (await apiClient.getJson(`/storybook/${encodeURIComponent(id)}/sounds`, { signal })).sounds,
+  makeSounds: async (id, { replace, signal } = {}) => (await jsonOrThrow(await apiClient.request(`/storybook/${encodeURIComponent(id)}/sounds`, { method: 'POST', body: { replace }, signal }))).sounds,
   createShare: async (id) => jsonOrThrow(await apiClient.request(sharePath(id), { method: 'POST' })),
   recordSharedPage: async (id, page, voiceId, { signal } = {}) => jsonOrThrow(await apiClient.request(`${sharePath(id)}/recordings`, { method: 'POST', body: { page, voiceId }, signal })),
   setShare: async (id, changes) => jsonOrThrow(await apiClient.request(sharePath(id), { method: 'PATCH', body: changes })),
   stopSharing: async (id) => jsonOrThrow(await apiClient.request(sharePath(id), { method: 'DELETE' })),
   getSharedStory: (shareId) => apiClient.getJson(sharedPath(shareId)),
+  sharedSounds: (shareId, { signal } = {}) => apiClient.getJson(`${sharedPath(shareId)}/sounds`, { signal }),
   sharedAudioUrl: (shareId, page) => joinApiUrl(apiBaseUrl, `${sharedPath(shareId)}/pages/${page}/audio`),
   sharedTimings: (shareId, page, { signal } = {}) => apiClient.getJson(`${sharedPath(shareId)}/pages/${page}/timings`, { signal })
 })

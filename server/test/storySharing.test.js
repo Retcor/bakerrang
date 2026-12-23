@@ -9,7 +9,8 @@ import { isAuthenticated } from '../routes/auth.js'
 import sharedRouter from '../routes/sharedStories.js'
 import storybookRouter from '../routes/storybook.js'
 import { _setDb as _setStoryDb } from '../services/storybookService.js'
-import { _setDb as _setShareDb, AUDIO_MAX_BYTES } from '../services/storyShareService.js'
+import { _setDb as _setShareDb } from '../services/storyShareService.js'
+import { AUDIO_MAX_BYTES } from '../services/storyRecordingService.js'
 import { _setDb as _setVoiceDb, _setHttpClient, deleteVoice } from '../services/textToSpeechService.js'
 import { FakeDb } from './helpers/fakeDb.js'
 
@@ -142,6 +143,7 @@ test('a shared story exposes only its title, date, words and pictures', async ()
     title: 'Fox',
     createdAt: '2026-12-01T00:00:00.000Z',
     readAloud: false,
+    sounds: false,
     pages: [{ text: 'Hush, said the fox.', image: 'picture-1' }, { text: 'The end.', image: null }]
   })
 })
@@ -204,9 +206,9 @@ test('a page is recorded once, at a quality that fits its length', async () => {
   const response = await record(1)
   assert.equal(response.status, 200)
   assert.deepEqual(await response.json(), { recorded: true })
-  assert.match(calls[0].url, /voice-a\/stream\/with-timestamps\?output_format=mp3_44100_64$/)
+  assert.match(calls[0].url, /voice-a\/stream\/with-timestamps\?output_format=mp3_44100_96$/)
   assert.equal(calls[0].options.data.text, '[whispers] Hush, said the fox.')
-  const saved = firestore.data('story_recordings/story-a_1')
+  const saved = firestore.data('story_recordings/story-a_1_voice-a')
   assert.equal(Buffer.from(saved.audio).toString(), '0123456789')
   assert.deepEqual(saved.words, ['Hush,', 'said', 'the', 'fox.'])
   assert.equal(saved.starts.length, 4)
@@ -328,7 +330,7 @@ test('shared audio and timings are served, in ranges when asked', async () => {
 
 test('no public route ever reaches a provider', async () => {
   const shareId = await publish()
-  firestore.remove('story_recordings/story-a_1')
+  firestore.remove('story_recordings/story-a_1_voice-a')
   provider()
   for (const path of ['', '/pages/1/audio', '/pages/1/timings', '/pages/2/audio', '/pages/9/audio']) await request(`/shared/${shareId}${path}`)
   await isDead(`/shared/${shareId}/pages/1/audio`)
@@ -342,13 +344,13 @@ test('changed words, another voice or a missing voice record silence the recordi
   await isDead(`/shared/${shareId}/pages/1/audio`)
   assert.equal((await owner('PATCH', '/story-a/share', { readAloud: true })).status, 409)
 
-  // Re-recording a page in a second voice never leaves two voices published.
+  // A second voice is kept beside the first, so what is published does not change.
   assert.equal((await record(1, 'voice-a2')).status, 200)
-  assert.equal(firestore.data('storybooks/story-a').shareReadAloud, false)
-  await isDead(`/shared/${shareId}/pages/2/audio`)
+  assert.equal(firestore.data('storybooks/story-a').shareReadAloud, true)
+  assert.equal((await request(`/shared/${shareId}/pages/2/audio`)).status, 200)
+  assert.equal((await owner('PATCH', '/story-a/share', { readAloud: true, voiceId: 'voice-a2' })).status, 409)
 
   await record(1)
-  await owner('PATCH', '/story-a/share', { readAloud: true, voiceId: 'voice-a' })
   firestore.remove('voices/voice-a')
   await isDead(`/shared/${shareId}/pages/1/audio`)
   assert.equal((await (await request(`/shared/${shareId}`)).json()).readAloud, false)
@@ -423,4 +425,21 @@ test('share links are redacted from logs and served without sign-in', () => {
   assert.equal(sanitizeLogUrl(`/shared/${shareId}`), '/shared/:shareId')
   assert.equal(sanitizeLogUrl(`/Shared/${shareId}/pages/2/audio?x=1`), '/Shared/:shareId/pages/2/audio?x=[redacted]')
   assert.match(readFileSync(new URL('../app.js', import.meta.url), 'utf8'), /app\.use\('\/shared', sharedStoriesRouter\)/)
+})
+
+test('a reading saved while its story or voice is being deleted goes too', async () => {
+  const late = { userId: 'A', storyId: 'story-a', page: 1, voiceId: 'voice-a' }
+  const remove = firestore.remove.bind(firestore)
+  for (const [gone, act] of [
+    ['voices/voice-a', () => deleteVoice('A', 'voice-a')],
+    ['storybooks/story-a', () => owner('DELETE', '/story-a')]
+  ]) {
+    firestore.remove = (path) => {
+      if (path === gone) firestore.seed('story_recordings/story-a_1_voice-a', late)
+      remove(path)
+    }
+    await act()
+    assert.equal(firestore.data(gone), undefined)
+    assert.deepEqual(recordings(), [], gone)
+  }
 })

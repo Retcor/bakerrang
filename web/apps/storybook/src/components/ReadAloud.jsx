@@ -16,6 +16,17 @@ export const KeepReadingSwitch = ({ narration }) => {
   )
 }
 
+// `shared` is for a visitor, who only plays what the owner made.
+export const SoundsSwitch = ({ narration, shared = false }) => {
+  const help = useId()
+  return (
+    <div className='sb-keep'>
+      <Switch label='Sound effects' aria-describedby={help} checked={Boolean(narration.sounds)} onChange={(next) => narration.setSounds(next)} />
+      <small id={help}>{shared ? 'Plays background and timed sounds.' : 'Adds background and timed sounds. The first time takes a moment.'}</small>
+    </div>
+  )
+}
+
 // Pressing it offers the reader's cloned voices. `plain` is for a story recorded
 // beforehand, which simply plays.
 export const ReadAloud = ({ narration, plain = false }) => {
@@ -48,7 +59,7 @@ export const ReadAloud = ({ narration, plain = false }) => {
   }
   const labels = {
     idle: <><Icon name='speaker' /><span>Read aloud</span></>,
-    loading: <><i className='sb-spinner' aria-hidden='true' />Starting…<span className='sb-sr'> cancel</span></>,
+    loading: <><i className='sb-spinner' aria-hidden='true' />{narration.preparing ? 'Preparing sounds…' : 'Starting…'}<span className='sb-sr'> cancel</span></>,
     playing: <><Icon name='pause' />Pause</>,
     paused: <><Icon name='play' />Resume</>
   }
@@ -69,6 +80,7 @@ export const ReadAloud = ({ narration, plain = false }) => {
           </div>
           <div className='sb-popover__rule' />
           <KeepReadingSwitch narration={narration} />
+          <SoundsSwitch narration={narration} />
         </div>
       )}
     </div>

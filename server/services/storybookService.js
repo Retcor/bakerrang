@@ -166,4 +166,6 @@ export const deleteStorybook = async (userId, id) => {
     ownedSnapshot(await transaction.get(ref), userId)
     transaction.delete(ref)
   })
+  // Again for anything saved in between. Nothing can be saved from here on.
+  await deleteStoryRecordings(firestore, userId, id).catch(() => {})
 }

@@ -249,8 +249,8 @@ One streamed audio per page (this replaced the legacy ~220-character chunks, whi
 - **Saving:** pages may carry `narration` (≤ 6000 chars, re-sanitised to the allowlist). The summary view never
   contains tags.
 - **Playing:** `POST /storybook/:id/narration-tokens` `{voiceId, page}` (1-based; story and voice must be owned)
-  returns a 5-minute encrypted URL. `GET /storybook/narration/:token` re-checks ownership and streams
-  `eleven_v4` MP3 (`stability 0.5`, `similarity_boost 0.75`). Stories without `narration` are read from the
+  returns a 5-minute encrypted URL. `GET /storybook/narration/:token` re-checks ownership and serves the saved
+  reading (§5.11) or else streams `eleven_v4` MP3 (`stability 0.5`, `similarity_boost 0.75`). Stories without `narration` are read from the
   cleaned `reply`. A client disconnect aborts the provider request. Tokens are redacted from access logs.
 - **Word timings:** the provider is called at `/stream/with-timestamps`, which answers with newline-delimited
   JSON (base64 audio plus per-character start times). `narrationStream.js` passes on the MP3 bytes only, and
@@ -259,11 +259,13 @@ One streamed audio per page (this replaced the legacy ~220-character chunks, whi
   play, as `{playId, words, starts, done}`; `playId` is a truncated hash of the token. Writes are coalesced and
   never delay audio, except that the response waits up to 2 s at the end for the final `done: true` write
   (Cloud Run may throttle CPU afterwards). An aborted play is never marked done.
-  `GET /storybook/narration/:token/timings` returns `{words, starts, done}`, empty for any other play.
+  `GET /storybook/narration/:token/timings` returns `{words, starts, done}`: this play's while it streams, else
+  the saved reading's, else empty.
 - **Client:** one `<audio>` element per page. States: idle, loading (cancellable), playing, paused, plus error.
   Pause keeps the position; the paused state offers Resume and Stop (Stop returns to the voice menu). Narration
   stops on page change, story change, unmount and end of audio. Voices load lazily on first open; default = `sb.voice` if still present, else
-  `isPrimary`, else first. Audio is **never cached** (no SW route; plain network media).
+  `isPrimary`, else first. Audio is **never cached in the browser** (no SW route, `no-store`; readings are saved on
+  the server, §5.11).
 - **Highlighting:** once audio plays, the client polls the timings (every 500 ms until the first words, then
   every 1.2 s until `done`), quietly giving up on repeated failure. `NarratedText` wraps each word in a span
   and tints the one being read, following `audio.currentTime` with `requestAnimationFrame`. A word is lit only
@@ -402,9 +404,8 @@ where the browser has one.
 
 **Share data.** Optional fields on `storybooks/{id}`: `shareId` (24 random bytes, 32 base64url characters),
 `shareReadAloud`, `shareVoiceId`. A save keeps them and never reads them from the request. Summaries carry
-`shared: true` only for shared stories. Recordings are `story_recordings/{storyId}_{page}`:
-`{userId, storyId, page, voiceId, textHash, audio, words, starts, createdAt}`. MP3 is 64 kbps up to 1,200
-characters of narration and 32 kbps beyond; audio over 900 KB is refused (Firestore documents stop at 1 MiB).
+`shared: true` only for shared stories. A shared story is heard through the saved readings of §5.11; sharing
+reuses those made by listening, and a page too big to save (over 900 KB) is refused with 413.
 
 **Owner routes** (signed in, `no-store`; another user's story is 404).
 
@@ -419,12 +420,13 @@ characters of narration and 32 kbps beyond; audio over 900 KB is refused (Firest
 
 | Route | Returns |
 |---|---|
-| `GET /shared/:shareId` | `{title, createdAt, readAloud, pages: [{text, image}]}` and nothing else. |
+| `GET /shared/:shareId` | `{title, createdAt, readAloud, sounds, pages: [{text, image}]}` and nothing else. |
+| `GET /shared/:shareId/sounds` | `{ambience, effects: [{page, word, strength, audio}]}` while read aloud is on (§5.11). |
 | `GET /shared/:shareId/pages/:page/audio` | `audio/mpeg`, with single byte ranges. |
 | `GET /shared/:shareId/pages/:page/timings` | `{words, starts, done: true}` |
 
 **Privacy rules.**
-- A visitor sees the title, date, words and pictures, and hears the recordings while read aloud is on. Never the
+- A visitor sees the title, date, words and pictures, and hears the recordings and sounds while read aloud is on. Never the
   owner, story id, idea, voice name or id, style, characters, scenes or narration directions.
 - No public route can cause an AI or speech-provider call.
 - Malformed, unknown, turned-off and unavailable links answer with the same 404.
@@ -436,7 +438,42 @@ characters of narration and 32 kbps beyond; audio over 900 KB is refused (Firest
   before the voice record goes; if that cleanup fails the deletion reports failure and can be retried.
 
 **App.** **Share** is in the story menu (library and reader). The link is `/shared/:shareId[/:page]`, outside the
-sign-in gate, and looks the same signed in or out. **Deploy order:** API first, then the app.
+sign-in gate, and looks the same signed in or out. Its reading controls are in the top bar on a desktop and beside
+the page changer at the bottom on a phone. **Deploy order:** API first, then the app.
+
+### 5.11 Sound effects and saved readings (2026-12-23)
+
+**Saved readings.** One per page and voice: `story_recordings/{storyId}_{page}_{voiceId}`
+`{userId, storyId, page, voiceId, textHash, audio, words, starts, createdAt}`. Older `{storyId}_{page}` documents
+are still read, never written or migrated. A reading counts only if user, voice and text hash match. Every
+complete listen is saved (the response waits up to 3 s for this), so changing voice and back costs nothing;
+aborted, failed or oversized streams are not saved. Sharing and listening use the same documents. MP3 is 96 kbps
+up to 700 characters, 64 kbps up to 1,200 and 32 kbps beyond.
+
+**Making sounds.** `gpt-6-luna` (`reasoning_effort: 'low'`) picks one background and up to three effects a page
+from the displayed text; `domain/storySounds.js` places each on its first word (at most 12, 0.5–4 s). ElevenLabs
+`eleven_text_to_sound_v3` makes them (15 s looping background first, three requests at once, one retry on 429).
+The background is required; a failed effect is left out. They are stored in `story_sounds/{storyId}`
+`{userId, storyId, textHash, ambience, effects: [{page, word, strength, audio}], createdAt}`, kept under 900 KB,
+and ignored once the text changes. The story prompt asks for audible events so there is something to pick.
+
+**Owner routes.** `GET /storybook/:id/sounds` → `{sounds}` (or null). `POST /storybook/:id/sounds`
+`{replace?}` → `{sounds}`, making them if needed; 30 an hour; 502 if they cannot be made (old ones stay);
+leaving aborts and saves nothing. Public routes never make anything (§5.10).
+
+**Playback** (`state/soundPlayer.js`, Web Audio). A **Sound effects** switch sits beside Keep reading: off by
+default for the owner (`sb.sounds`), on for visitors (`sb.sharedSounds`). The voice waits for the sounds
+(8 s to fetch, 60 s to make) and reads without them on any failure. The background plays 24 dB under the voice
+(18 dB between pages) and effects 14, 10 or 5 dB under, following the word timings. Pause and stalls freeze
+them with the voice. **New sounds** in the reader's story menu replaces them.
+
+**Privacy.** Sound descriptions are sent to the provider and not stored. A visitor gets only audio, positions
+and strengths. Deleting a story deletes its sounds; deleting a voice does not.
+
+**Credits.** About 10 ElevenLabs credits per second of sound, roughly 250–300 a story. A reading costs credits
+once per page, voice and text.
+
+**Deploy order:** API first, then the app.
 
 ---
 

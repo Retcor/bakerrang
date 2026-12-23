@@ -14,6 +14,7 @@ const paths = {
   share: <><path d='M12 15V4M8 8l4-4 4 4' /><path d='M6 12v7h12v-7' /></>,
   trash: <><path d='M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13' /><path d='M10 11v6M14 11v6' /></>,
   check: <path d='M5 12.5l4.5 4.5L19 7.5' />,
+  sounds: <><path d='M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2' /></>,
   close: <><path d='M6 6l12 12' /><path d='M18 6L6 18' /></>
 }
 
