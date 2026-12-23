@@ -38,13 +38,14 @@ export const convertTextToSpeech = async (input, voice = 'MjGS5hZkkMThMX72MRqu')
 }
 
 // One request for a whole story page. v4 reads [audio tags] as directions and
-// takes no style or speed setting.
+// takes no style or speed setting. The response is newline-delimited JSON with
+// base64 audio and per-character timing (see narrationStream.js).
 export const streamStoryNarration = async (text, voice, { signal } = {}) => httpClient(
-  `${baseUrl}/v1/text-to-speech/${voice}/stream?output_format=mp3_44100_128`,
+  `${baseUrl}/v1/text-to-speech/${voice}/stream/with-timestamps?output_format=mp3_44100_128`,
   {
     method: 'POST',
     headers: {
-      accept: 'audio/mpeg',
+      accept: 'application/json',
       'content-type': 'application/json',
       'xi-api-key': apiKey
     },
