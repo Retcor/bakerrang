@@ -3,6 +3,7 @@
 const TEXT_MAX = 200
 const PER_PAGE = 3
 const IN_TOTAL = 12
+const BACKGROUNDS = 3
 const STRENGTHS = ['soft', 'normal', 'loud']
 
 const clean = (value) => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, TEXT_MAX).trim() : ''
@@ -23,6 +24,24 @@ const positionOf = (phrase, pageText) => {
 
 const length = (seconds) => Number.isFinite(seconds) ? Math.round(Math.min(4, Math.max(0.5, seconds)) * 10) / 10 : 2
 
+// A page has one background: the first to claim it.
+const backgroundsOn = (chosen, pageCount) => {
+  const claimed = new Set()
+  const backgrounds = []
+  for (const background of Array.isArray(chosen) ? chosen : []) {
+    if (backgrounds.length === BACKGROUNDS) break
+    const sound = clean(background?.sound)
+    const listed = Array.isArray(background?.pages) ? background.pages : []
+    const pages = [...new Set(listed)]
+      .filter((page) => Number.isInteger(page) && page >= 1 && page <= pageCount && !claimed.has(page))
+      .sort((left, right) => left - right)
+    if (!sound || !pages.length) continue
+    for (const page of pages) claimed.add(page)
+    backgrounds.push({ pages, sound })
+  }
+  return backgrounds
+}
+
 export const sanitizeSounds = (chosen, pageTexts) => {
   const effects = []
   for (const effect of Array.isArray(chosen?.effects) ? chosen.effects : []) {
@@ -37,5 +56,5 @@ export const sanitizeSounds = (chosen, pageTexts) => {
     effects.push({ page, word, sound, seconds: length(effect.seconds), strength })
   }
   effects.sort((left, right) => left.page - right.page || left.word - right.word)
-  return { ambience: clean(chosen?.ambience), effects }
+  return { backgrounds: backgroundsOn(chosen?.backgrounds, pageTexts.length), effects }
 }

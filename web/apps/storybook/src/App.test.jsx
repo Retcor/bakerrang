@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -326,6 +326,22 @@ describe('sound effects', () => {
     view.unmount()
     render(<ReadAloud narration={narration({ status: 'loading', preparing: true })} />)
     expect(screen.getByRole('button', { name: /Preparing sounds… cancel/ })).not.toBeNull()
+  })
+
+  it('offer a background volume only while they are on, separately in each menu', async () => {
+    const off = render(<ReadAloud narration={narration({ sounds: false })} />)
+    expect(screen.queryByRole('radiogroup', { name: 'Background' })).toBeNull()
+    off.unmount()
+
+    const state = narration({ sounds: true, background: 'normal', setBackground: vi.fn() })
+    render(<><ReadAloud narration={state} /><ReadAloud narration={state} /></>)
+    await userEvent.click(screen.getAllByRole('button', { name: 'Read aloud' })[0])
+    const [group, other] = screen.getAllByRole('radiogroup', { name: 'Background' })
+    const radios = within(group).getAllByRole('radio')
+    expect(radios.map((radio) => [radio.value, radio.checked])).toEqual([['off', false], ['low', false], ['normal', true]])
+    expect(radios[0].name).not.toBe(within(other).getAllByRole('radio')[0].name)
+    await userEvent.click(within(group).getByRole('radio', { name: 'Low' }))
+    expect(state.setBackground).toHaveBeenCalledWith('low')
   })
 
   const openDialog = async (makeSounds) => {

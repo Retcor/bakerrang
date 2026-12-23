@@ -1,4 +1,4 @@
-// A story's background and timed effects, one document per story.
+// A story's backgrounds and timed effects, one document per story.
 import { db } from '../client/firestoreClient.js'
 import { displayText } from '../domain/narration.js'
 import { sanitizeSounds } from '../domain/storySounds.js'
@@ -11,7 +11,7 @@ const STORIES = 'storybooks'
 const STORY_ID = /^[A-Za-z0-9-]{1,64}$/
 // Everything fits in one Firestore document, which holds at most 1 MiB.
 const MAX_BYTES = 900 * 1024
-const AMBIENCE_SECONDS = 15
+const BACKGROUND_SECONDS = 10
 // The provider account allows four requests at once.
 const AT_ONCE = 3
 let firestore = db
@@ -31,8 +31,12 @@ export const findSounds = async (database, storyId, story, read = (ref) => ref.g
 
 const base64 = (bytes) => Buffer.from(bytes).toString('base64')
 
-export const toSounds = (stored) => stored && {
-  ambience: base64(stored.ambience),
+// Older documents hold one `ambience` for the whole story instead of backgrounds.
+const backgroundsOf = (stored, story) =>
+  stored.backgrounds || [{ pages: story.pages.map((page, index) => index + 1), audio: stored.ambience }]
+
+export const toSounds = (stored, story) => stored && {
+  backgrounds: backgroundsOf(stored, story).map(({ pages, audio }) => ({ pages, audio: base64(audio) })),
   effects: stored.effects.map(({ page, word, strength, audio }) => ({ page, word, strength, audio: base64(audio) }))
 }
 
@@ -41,12 +45,14 @@ const readOwned = async (userId, storyId) => {
   return ownedStory(await firestore.collection(STORIES).doc(storyId).get(), userId)
 }
 
-export const getSounds = async (userId, storyId) =>
-  toSounds(await findSounds(firestore, storyId, await readOwned(userId, storyId)))
+export const getSounds = async (userId, storyId) => {
+  const story = await readOwned(userId, storyId)
+  return toSounds(await findSounds(firestore, storyId, story), story)
+}
 
-// Buffers in the order asked for; a failed effect is a gap. The first request is
-// the background, without which there is nothing worth keeping.
-const generateAll = async (requests, signal) => {
+// Buffers in the order asked for; a failed effect is a gap. The first `required`
+// requests are the backgrounds: without all of them nothing is worth keeping.
+const generateAll = async (requests, required, signal) => {
   const audio = []
   let next = 0
   let failed = false
@@ -58,7 +64,7 @@ const generateAll = async (requests, signal) => {
       } catch (error) {
         if (signal?.aborted) return
         logProviderError('story-sounds', error)
-        if (index === 0) failed = true
+        if (index < required) failed = true
       }
     }
   }
@@ -67,32 +73,37 @@ const generateAll = async (requests, signal) => {
 }
 
 const generate = async (texts, signal) => {
-  const { ambience, effects } = sanitizeSounds(await chooseSounds(texts, { signal }), texts)
+  const { backgrounds, effects } = sanitizeSounds(await chooseSounds(texts, { signal }), texts)
   signal?.throwIfAborted()
-  if (!ambience) throw new Error('No background was chosen')
-  const [background, ...made] = await generateAll([
-    { text: `${ambience}. No voices, no music.`, seconds: AMBIENCE_SECONDS, loop: true },
+  const made = await generateAll([
+    ...backgrounds.map(({ sound }) => ({ text: `${sound}. No voices, no music.`, seconds: BACKGROUND_SECONDS, loop: true })),
     ...effects.map(({ sound, seconds }) => ({ text: sound, seconds, loop: false }))
-  ], signal)
+  ], backgrounds.length, signal)
   signal?.throwIfAborted()
-  if (!background?.length || background.length > MAX_BYTES) throw new Error('The background could not be made')
 
-  let size = background.length
+  let size = 0
+  const loops = backgrounds.map(({ pages }, index) => {
+    const audio = made[index]
+    if (!audio?.length || size + audio.length > MAX_BYTES) throw new Error('A background could not be made')
+    size += audio.length
+    return { pages, audio }
+  })
   const kept = []
   effects.forEach(({ page, word, strength }, index) => {
-    const audio = made[index]
+    const audio = made[backgrounds.length + index]
     if (!audio?.length || size + audio.length > MAX_BYTES) return
     size += audio.length
     kept.push({ page, word, strength, audio })
   })
-  return { ambience: background, effects: kept }
+  if (!size) throw new Error('No sounds were made')
+  return { backgrounds: loops, effects: kept }
 }
 
 export const makeSounds = async (userId, storyId, { replace = false, signal } = {}) => {
   const story = await readOwned(userId, storyId)
   if (!replace) {
     const existing = await findSounds(firestore, storyId, story)
-    if (existing) return toSounds(existing)
+    if (existing) return toSounds(existing, story)
   }
   signal?.throwIfAborted()
 
@@ -111,10 +122,10 @@ export const makeSounds = async (userId, storyId, { replace = false, signal } = 
     if (!replace) {
       // Someone else's save may have landed meanwhile; keep that one.
       const landed = await findSounds(firestore, storyId, current, (ref) => transaction.get(ref))
-      if (landed) return toSounds(landed)
+      if (landed) return toSounds(landed, current)
     }
     const stored = { userId, storyId, textHash: hashOf(current), ...made, createdAt: new Date().toISOString() }
     transaction.set(firestore.collection(SOUNDS).doc(storyId), stored)
-    return toSounds(stored)
+    return toSounds(stored, current)
   })
 }

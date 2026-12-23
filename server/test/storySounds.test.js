@@ -70,8 +70,10 @@ const providers = ({ speak = spoken, sound = (data) => ({ data: Buffer.from(`sou
   })
 }
 
+const RAIN = 'soft steady rain on a roof'
+const rainOn = (pages, sound = RAIN) => ({ pages, place: 'the attic', sound })
 const chosen = {
-  ambience: 'rainy night, rain on a roof',
+  backgrounds: [rainOn([1, 2])],
   effects: [
     { page: 1, at: 'dog barked', sound: 'a dog barking', seconds: 2, strength: 'normal' },
     { page: 1, at: 'Thunder', sound: 'thunder rumbling', seconds: 3, strength: 'loud' }
@@ -247,12 +249,14 @@ test('choosing sounds sends the pages as data and rejects unusable replies', asy
   const { messages, response_format: format, ...options } = chats[0].body
   assert.deepEqual(options, { model: 'gpt-6-luna', reasoning_effort: 'low' })
   assert.equal(format.json_schema.strict, true)
+  assert.deepEqual(Object.keys(format.json_schema.schema.properties), ['backgrounds', 'effects'])
+  assert.deepEqual(format.json_schema.schema.properties.backgrounds.items.required, ['pages', 'place', 'sound'])
   assert.deepEqual(format.json_schema.schema.properties.effects.items.required, ['page', 'at', 'sound', 'seconds', 'strength'])
   assert.deepEqual(format.json_schema.schema.properties.effects.items.properties.strength.enum, ['soft', 'normal', 'loud'])
   assert.match(messages[0].content, /^You are the sound designer for a family audiobook/)
   assert.equal(messages[1].content, JSON.stringify([PAGE, 'The end.']))
   assert.equal(logged.join('').includes('Thunder'), false)
-  for (const [answer, finish] of [['not json'], ['null'], ['{}'], [chosen, 'length']]) {
+  for (const [answer, finish] of [['not json'], ['null'], ['{}'], [{ effects: [] }], [{ backgrounds: [] }], [chosen, 'length']]) {
     chooser(answer, finish)
     await assert.rejects(chooseSounds([PAGE]), { code: 'INVALID_OUTPUT' })
   }
@@ -263,7 +267,7 @@ const effect = (at, extra = {}) => ({ page: 1, at, sound: 'a sound', seconds: 2,
 
 test('effects are placed on the displayed words', () => {
   const texts = ['“Splash!” — went the Frog’s pond; the frog’s pond rang.', 'Éclair fell.']
-  const place = (at, extra) => sanitizeSounds({ ambience: ' pond ', effects: [effect(at, extra)] }, texts).effects[0]?.word
+  const place = (at, extra) => sanitizeSounds({ effects: [effect(at, extra)] }, texts).effects[0]?.word
   assert.equal(place('splash'), 0)
   assert.equal(place('went the'), 2)
   assert.equal(place('"Splash" went'), 0)
@@ -277,8 +281,7 @@ test('effects are placed on the displayed words', () => {
 test('effects are capped, clamped, deduplicated and ordered', () => {
   const texts = Array.from({ length: 6 }, () => 'one two three four five')
   const many = texts.flatMap((text, index) => ['three', 'one', 'one', 'two', 'four'].map((at) => effect(at, { page: index + 1 })))
-  const result = sanitizeSounds({ ambience: 'a'.repeat(300), effects: many }, texts)
-  assert.equal(result.ambience.length, 200)
+  const result = sanitizeSounds({ effects: many }, texts)
   assert.equal(result.effects.length, 12)
   assert.deepEqual(result.effects.slice(0, 4).map(({ page, word }) => [page, word]), [[1, 0], [1, 1], [1, 2], [2, 0]])
 
@@ -288,17 +291,41 @@ test('effects are capped, clamped, deduplicated and ordered', () => {
   }
   const [only] = sanitizeSounds({ effects: [effect('one', { strength: 'huge', sound: 's'.repeat(300) })] }, texts).effects
   assert.deepEqual([only.strength, only.sound.length], ['normal', 200])
-  assert.deepEqual(sanitizeSounds(null, texts), { ambience: '', effects: [] })
+  assert.deepEqual(sanitizeSounds(null, texts), { backgrounds: [], effects: [] })
+})
+
+test('backgrounds keep real pages, one to a page, and at most three', () => {
+  const texts = ['one', 'two', 'three', 'four', 'five']
+  const clean = (backgrounds) => sanitizeSounds({ backgrounds, effects: [] }, texts).backgrounds
+  assert.deepEqual(clean([
+    rainOn([2, 1, 2, 0, 6, 1.5, '3'], ' soft   rain '),
+    rainOn([3], '  '),
+    rainOn([1, 2], 'all taken'),
+    rainOn([], 'nowhere'),
+    { sound: 'no pages' },
+    rainOn([3, 2], 'w'.repeat(300)),
+    rainOn([4], 'crickets'),
+    rainOn([5], 'one too many')
+  ]), [
+    { pages: [1, 2], sound: 'soft rain' },
+    { pages: [3], sound: 'w'.repeat(200) },
+    { pages: [4], sound: 'crickets' }
+  ])
+  for (const none of [[], undefined, 'rain', [null]]) assert.deepEqual(clean(none), [])
 })
 
 const read = async (method = 'GET', body) => (await owner(method, '/story-a/sounds', body)).json()
 const text64 = (value) => Buffer.from(value, 'base64').toString()
 
-test('sounds are made once, with the background first, and remade only when asked', async (t) => {
+test('sounds are made once, with the backgrounds first, and remade only when asked', async (t) => {
   t.mock.method(console, 'log', () => {})
   assert.deepEqual(await read(), { sounds: null })
   const made = (await read('POST', {})).sounds
-  assert.equal(text64(made.ambience), 'sound:rainy night, rain on a roof. No voices, no music.')
+  assert.deepEqual(Object.keys(made), ['backgrounds', 'effects'])
+  assert.deepEqual(made.backgrounds.map(({ pages, audio, ...rest }) => [pages, text64(audio), rest]), [
+    [[1, 2], `sound:${RAIN}. No voices, no music.`, {}]
+  ])
+  assert.deepEqual(Object.keys(firestore.data('story_sounds/story-a').backgrounds[0]), ['pages', 'audio'])
   assert.deepEqual(made.effects.map(({ page, word, strength, audio }) => [page, word, strength, text64(audio)]), [
     [1, 0, 'loud', 'sound:thunder rumbling'],
     [1, 3, 'normal', 'sound:a dog barking']
@@ -310,7 +337,7 @@ test('sounds are made once, with the background first, and remade only when aske
     method: 'POST',
     responseType: 'arraybuffer',
     timeout: 30000,
-    data: { text: 'rainy night, rain on a roof. No voices, no music.', duration_seconds: 15, loop: true, prompt_influence: 0.5, model_id: 'eleven_text_to_sound_v3' }
+    data: { text: `${RAIN}. No voices, no music.`, duration_seconds: 10, loop: true, prompt_influence: 0.5, model_id: 'eleven_text_to_sound_v3' }
   })
   assert.deepEqual(sounds.slice(1).map(({ options }) => [options.data.loop, options.data.duration_seconds]), [[false, 3], [false, 2]])
 
@@ -318,9 +345,9 @@ test('sounds are made once, with the background first, and remade only when aske
   assert.deepEqual(await read('POST', {}), { sounds: made })
   assert.deepEqual([chats.length, sounds.length], [1, 3])
 
-  chooser({ ambience: 'wind', effects: [] })
+  chooser({ backgrounds: [rainOn([2], 'wind')], effects: [] })
   const next = (await read('POST', { replace: true })).sounds
-  assert.equal(text64(next.ambience), 'sound:wind. No voices, no music.')
+  assert.equal(text64(next.backgrounds[0].audio), 'sound:wind. No voices, no music.')
   assert.deepEqual(await read(), { sounds: next })
 
   // Changed words make them stale.
@@ -343,12 +370,22 @@ test('sounds routes need sign-in, ownership and a sensible body', async (t) => {
   assert.equal(limited.headers.get('ratelimit-limit'), '30')
 })
 
-test('without a background nothing is saved and the old sounds stay', async (t) => {
+test('a story of quiet places is saved with effects alone', async (t) => {
+  t.mock.method(console, 'log', () => {})
+  chooser({ backgrounds: [], effects: chosen.effects })
+  const made = (await read('POST', {})).sounds
+  assert.deepEqual(made.backgrounds, [])
+  assert.equal(made.effects.length, 2)
+  assert.equal(sounds.some(({ options }) => options.data.loop), false)
+  assert.deepEqual(await read(), { sounds: made })
+})
+
+test('unless every background is made nothing is saved and the old sounds stay', async (t) => {
   t.mock.method(console, 'log', () => {})
   const logged = []
   t.mock.method(console, 'error', (...args) => logged.push(JSON.stringify(args)))
   const failing = (data) => {
-    if (data.loop) throw Object.assign(new Error(PAGE), { response: { status: 500 } })
+    if (data.text.startsWith('wind')) throw Object.assign(new Error(PAGE), { response: { status: 500 } })
     return { data: Buffer.from('x') }
   }
   const attempt = async (body) => {
@@ -356,10 +393,16 @@ test('without a background nothing is saved and the old sounds stay', async (t) 
     assert.equal(response.status, 502)
     assert.deepEqual(await response.json(), { error: 'Sounds could not be made' })
   }
+  const twoPlaces = { backgrounds: [rainOn([1]), rainOn([2], 'wind')], effects: chosen.effects }
+  chooser(twoPlaces)
   providers({ sound: failing })
   await attempt({})
   assert.equal(firestore.data('story_sounds/story-a'), undefined)
-  chooser({ ambience: '', effects: [] })
+  // Nothing to make, and nothing made.
+  chooser({ backgrounds: [], effects: [] })
+  await attempt({})
+  chooser({ backgrounds: [], effects: chosen.effects })
+  providers({ sound: () => { throw new Error('no') } })
   await attempt({})
   chooser('not json')
   await attempt({})
@@ -367,6 +410,7 @@ test('without a background nothing is saved and the old sounds stay', async (t) 
   providers()
   chooser()
   const made = await read('POST', {})
+  chooser(twoPlaces)
   providers({ sound: failing })
   await attempt({ replace: true })
   assert.deepEqual(await read(), made)
@@ -391,7 +435,7 @@ test('a failed effect is left out, and effects that would not fit are too', asyn
 test('at most three sounds are asked for at once', async (t) => {
   t.mock.method(console, 'log', () => {})
   firestore.seed('storybooks/story-a', stored('story-a', 'A', [page('one two three'), page('one two three')]))
-  chooser({ ambience: 'wind', effects: [1, 2].flatMap((number) => ['one', 'two', 'three'].map((at) => effect(at, { page: number }))) })
+  chooser({ backgrounds: [rainOn([1, 2])], effects: [1, 2].flatMap((number) => ['one', 'two', 'three'].map((at) => effect(at, { page: number }))) })
   let inFlight = 0
   let most = 0
   providers({
@@ -437,14 +481,20 @@ test('leaving while sounds are made stops them and saves nothing', async (t) => 
 
   const client = new AbortController()
   let upstream
+  let stopped
+  const reached = new Promise((resolve) => { stopped = resolve })
   providers({
     sound: (data, { signal }) => new Promise((resolve, reject) => {
       upstream = signal
-      signal.addEventListener('abort', () => reject(new Error('canceled')))
+      signal.addEventListener('abort', () => {
+        reject(new Error('canceled'))
+        stopped()
+      })
       client.abort()
     })
   })
   await assert.rejects(request('/storybook/story-a/sounds', { method: 'POST', user: 'A', body: {}, signal: client.signal }))
+  await reached
   await new Promise((resolve) => setTimeout(resolve, 20))
   assert.equal(upstream.aborted, true)
   assert.equal(firestore.data('story_sounds/story-a'), undefined)
@@ -456,7 +506,31 @@ test('a save that lands first is kept', async (t) => {
   const first = firestore.data('story_sounds/story-a')
   firestore.remove('story_sounds/story-a')
   providers({ sound: () => { firestore.seed('story_sounds/story-a', first); return { data: Buffer.from('second') } } })
-  assert.equal(text64((await read('POST', {})).sounds.ambience), 'sound:rainy night, rain on a roof. No voices, no music.')
+  assert.equal(text64((await read('POST', {})).sounds.backgrounds[0].audio), `sound:${RAIN}. No voices, no music.`)
+})
+
+test('sounds stored with one ambience play on every page, for the owner and a visitor', async (t) => {
+  t.mock.method(console, 'log', () => {})
+  await read('POST', {})
+  const { backgrounds, ...legacy } = firestore.data('story_sounds/story-a')
+  legacy.ambience = Buffer.from('old rain')
+  firestore.seed('story_sounds/story-a', legacy)
+  providers()
+  chooser()
+
+  const expected = [{ pages: [1, 2], audio: Buffer.from('old rain').toString('base64') }]
+  const mine = (await read()).sounds
+  assert.deepEqual(Object.keys(mine), ['backgrounds', 'effects'])
+  assert.deepEqual(mine.backgrounds, expected)
+  assert.deepEqual(await read('POST', {}), { sounds: mine })
+
+  const { shareId } = await (await owner('POST', '/story-a/share')).json()
+  await listen('voice-a', 1)
+  await listen('voice-a', 2)
+  await owner('PATCH', '/story-a/share', { readAloud: true, voiceId: 'voice-a' })
+  speech = []
+  assert.deepEqual(await (await request(`/shared/${shareId}/sounds`)).json(), mine)
+  assert.equal(sounds.length + speech.length + chats.length, 0)
 })
 
 test('a shared story offers its sounds only while it can be read aloud, and never makes them', async (t) => {
@@ -483,7 +557,8 @@ test('a shared story offers its sounds only while it can be read aloud, and neve
   assert.equal(response.headers.get('cache-control'), 'no-store')
   assert.equal(response.headers.get('x-robots-tag'), 'noindex')
   const body = await response.json()
-  assert.deepEqual(Object.keys(body), ['ambience', 'effects'])
+  assert.deepEqual(Object.keys(body), ['backgrounds', 'effects'])
+  assert.deepEqual(Object.keys(body.backgrounds[0]), ['pages', 'audio'])
   assert.deepEqual(Object.keys(body.effects[0]), ['page', 'word', 'strength', 'audio'])
 
   firestore.remove('story_sounds/story-a')

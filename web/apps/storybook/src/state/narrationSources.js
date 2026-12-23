@@ -1,12 +1,14 @@
 // Where the player gets a page's audio and word timings. `open` resolves to
 // {url, timings}. `loadSounds`, when there is one, resolves to the story's sounds
 // or null, and `soundsKey` remembers the listener's choice about them.
+// `backgroundKey`, where the listener has one, holds the background volume.
 
 // The owner's stories: narrated as they are listened to, in a chosen voice.
 export const liveNarration = (api, storyId) => ({
   needsVoice: true,
   soundsKey: 'sb.sounds',
   soundsDefault: false,
+  backgroundKey: 'sb.background',
   // Made on first use, which takes long enough to say so.
   loadSounds: async ({ signal, onPreparing }) => {
     const sounds = await api.getSounds(storyId, { signal })

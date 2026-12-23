@@ -85,8 +85,9 @@ Full inventory and architecture: `docs/apps/PhaseC-StoryBook.md`; surface brief:
   and deleted with the story or the voice. Don't call a link private or password protected, and there are no
   per-person permissions, view counts or expiry. Detail: PhaseC §5.10.
 - **Keep reading:** an off-by-default switch that turns the page and reads on.
-- **Sound effects:** a background and timed sounds under the voice, made once per story (PhaseC §5.11). Off by
-  default for the owner; on for a link's visitor when the story has them.
+- **Sound effects:** quiet backgrounds that follow where the story is, and timed sounds, made once per story
+  (PhaseC §5.11). Off by default for the owner; on for a link's visitor when the story has them. The owner can
+  turn the background down or off.
 - **Saving:** every completed story auto-saves under a short generated title (from the idea if there is
   none); rename/delete later.
 - **Narration:** cloned voices only; users without one are pointed to Account. No stock voice.
