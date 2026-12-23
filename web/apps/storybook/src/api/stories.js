@@ -8,6 +8,9 @@ const textOrThrow = async (response) => {
   throw error
 }
 
+const sharePath = (id) => `/storybook/${encodeURIComponent(id)}/share`
+const sharedPath = (shareId) => `/shared/${encodeURIComponent(shareId)}`
+
 export const createStoriesApi = ({ apiClient, apiBaseUrl }) => ({
   listStories: () => apiClient.getJson('/storybook?view=summary'),
   getStory: (id) => apiClient.getJson(`/storybook/${encodeURIComponent(id)}`),
@@ -28,5 +31,12 @@ export const createStoriesApi = ({ apiClient, apiBaseUrl }) => ({
     const payload = await jsonOrThrow(await apiClient.request(`/storybook/${encodeURIComponent(storyId)}/narration-tokens`, { method: 'POST', body: { voiceId, page }, signal }))
     return joinApiUrl(apiBaseUrl, payload.url)
   },
-  narrationTimings: (audioUrl, { signal } = {}) => apiClient.getJson(`${audioUrl}/timings`, { signal })
+  narrationTimings: (audioUrl, { signal } = {}) => apiClient.getJson(`${audioUrl}/timings`, { signal }),
+  createShare: async (id) => jsonOrThrow(await apiClient.request(sharePath(id), { method: 'POST' })),
+  recordSharedPage: async (id, page, voiceId, { signal } = {}) => jsonOrThrow(await apiClient.request(`${sharePath(id)}/recordings`, { method: 'POST', body: { page, voiceId }, signal })),
+  setShare: async (id, changes) => jsonOrThrow(await apiClient.request(sharePath(id), { method: 'PATCH', body: changes })),
+  stopSharing: async (id) => jsonOrThrow(await apiClient.request(sharePath(id), { method: 'DELETE' })),
+  getSharedStory: (shareId) => apiClient.getJson(sharedPath(shareId)),
+  sharedAudioUrl: (shareId, page) => joinApiUrl(apiBaseUrl, `${sharedPath(shareId)}/pages/${page}/audio`),
+  sharedTimings: (shareId, page, { signal } = {}) => apiClient.getJson(`${sharedPath(shareId)}/pages/${page}/timings`, { signal })
 })

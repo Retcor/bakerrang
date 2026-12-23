@@ -19,6 +19,7 @@ import budgetRouter from './routes/budget.js'
 import { noStore } from './middleware/contentSecurity.js'
 import storybookRouter from './routes/storybook.js'
 import chatbotRouter from './routes/chatbot.js'
+import sharedStoriesRouter from './routes/sharedStories.js'
 import vaultRouter from './routes/vault.js'
 import { fileURLToPath } from 'url'
 import { sanitizeLogUrl } from './logging/accessLog.js'
@@ -105,6 +106,8 @@ app.use('/chat/gpt', isAuthenticated, chatgptRouter)
 app.use('/text/to/speech', isAuthenticated, textToSpeechRouter)
 app.use('/budget', noStore, budgetLimiter, isAuthenticated, budgetRouter)
 app.use('/storybook', isAuthenticated, storybookRouter)
+// Public by design: a share link is read without signing in.
+app.use('/shared', sharedStoriesRouter)
 app.use('/vault', noStore, vaultLimiter, isAuthenticated, vaultRouter)
 
 app.get('/health', (req, res) => {

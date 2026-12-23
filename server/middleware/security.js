@@ -52,3 +52,5 @@ export const vaultLookupLimiter = rateLimit({
 export const accountLimiter = limiter(300, { error: 'Too many requests. Please wait a moment.' })
 export const budgetLimiter = limiter(300, { error: 'Too many requests. Please wait a moment.' })
 export const chatbotLimiter = limiter(60)
+// Public share links, per IP.
+export const sharedLimiter = limiter(300, { error: 'Too many requests. Please wait a moment.' })

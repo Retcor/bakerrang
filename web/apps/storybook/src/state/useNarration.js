@@ -1,7 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { liveNarration } from './narrationSources.js'
+import { useWakeLock } from './useWakeLock.js'
 
 const readVoice = (storage) => {
   try { return storage.getItem('sb.voice') } catch { return null }
+}
+
+const readKeepReading = (storage) => {
+  try { return storage.getItem('sb.keepReading') === 'true' } catch { return false }
 }
 
 const playbackError = () => new Error('Could not read this page aloud')
@@ -14,8 +20,11 @@ const MAX_POLL_FAILURES = 5
 const MAX_POLLS = 500
 
 // status: idle -> loading (pressed play, no audio yet) -> playing <-> paused.
-// A failure returns to idle with `error` set.
-export const useNarration = ({ api, storyId, page, audioFactory = () => new Audio(), storage = globalThis.localStorage }) => {
+// A failure returns to idle with `error` set. With Keep reading on, the end of a
+// page calls `onAdvance` and reading carries on there, through 'loading'.
+export const useNarration = ({ api, source, storyId, page, total = 1, onAdvance, audioFactory = () => new Audio(), storage = globalThis.localStorage }) => {
+  const narrationSource = useMemo(() => source || liveNarration(api, storyId), [api, source, storyId])
+  const [keepReading, setKeepReadingState] = useState(() => readKeepReading(storage))
   const [voices, setVoices] = useState(null)
   const [voicesStatus, setVoicesStatus] = useState('idle')
   const [voiceId, setVoiceId] = useState(() => readVoice(storage))
@@ -26,19 +35,33 @@ export const useNarration = ({ api, storyId, page, audioFactory = () => new Audi
   const requestRef = useRef(null)
   const playbackRef = useRef(0)
   const pollRef = useRef(null)
+  // The page Keep reading turned to by itself, until the page change arrives.
+  const continuationRef = useRef(null)
+  const beginRef = useRef(null)
+  // Read when a page ends, which may be long after playback started.
+  const latest = useRef({})
+  latest.current = { keepReading, page, total, onAdvance }
 
-  const cancel = useCallback((updateState) => {
+  // Ends the current playback but leaves the audio element as it is.
+  const release = useCallback(() => {
     playbackRef.current += 1
     requestRef.current?.abort()
     requestRef.current = null
     clearTimeout(pollRef.current)
     const audio = audioRef.current
+    if (!audio) return
+    audio.onplaying = null
+    audio.onpause = null
+    audio.onended = null
+    audio.onerror = null
+  }, [])
+
+  const cancel = useCallback((updateState) => {
+    continuationRef.current = null
+    release()
+    const audio = audioRef.current
     audioRef.current = null
     if (audio) {
-      audio.onplaying = null
-      audio.onpause = null
-      audio.onended = null
-      audio.onerror = null
       audio.pause()
       audio.removeAttribute?.('src')
       audio.src = ''
@@ -49,7 +72,7 @@ export const useNarration = ({ api, storyId, page, audioFactory = () => new Audi
       setError(null)
       setTimings(null)
     }
-  }, [])
+  }, [release])
 
   const stop = useCallback(() => cancel(true), [cancel])
 
@@ -67,14 +90,14 @@ export const useNarration = ({ api, storyId, page, audioFactory = () => new Audi
   }, [fail])
 
   // A failure here only costs the highlighting, so it is never surfaced.
-  const followTimings = useCallback((source, signal, playback) => {
+  const followTimings = useCallback((readTimings, signal, playback) => {
     let received = 0
     let failures = 0
     let polls = 0
     const poll = async () => {
       let data = null
       try {
-        data = await api.narrationTimings(source, { signal })
+        data = await readTimings({ signal })
         failures = 0
       } catch {
         failures += 1
@@ -89,7 +112,7 @@ export const useNarration = ({ api, storyId, page, audioFactory = () => new Audi
       pollRef.current = setTimeout(poll, received ? POLL_MS : FIRST_POLL_MS)
     }
     poll()
-  }, [api])
+  }, [])
 
   const loadVoices = useCallback(async () => {
     if (voicesStatus === 'ready') return voices
@@ -108,41 +131,64 @@ export const useNarration = ({ api, storyId, page, audioFactory = () => new Audi
     }
   }, [api, storage, voices, voicesStatus])
 
-  const start = useCallback(async (selectedVoice = voiceId) => {
-    if (!selectedVoice) return
-    try { storage.setItem('sb.voice', selectedVoice) } catch {}
-    setVoiceId(selectedVoice)
-    stop()
+  // `reused` is the element already playing: iPhone and Safari only let an
+  // element that a tap started play again without another one.
+  const begin = useCallback(async (voice, targetPage, reused) => {
     const playback = playbackRef.current
     const controller = new AbortController()
     requestRef.current = controller
     setStatus('loading')
-    let source
+    let opened
     try {
-      source = await api.narrationUrl(storyId, page, selectedVoice, { signal: controller.signal })
+      opened = await narrationSource.open(targetPage, voice, { signal: controller.signal })
     } catch (nextError) {
       if (playback === playbackRef.current) fail(nextError)
       return
     }
     if (playback !== playbackRef.current) return
-    const audio = audioFactory()
+    const audio = reused || audioFactory()
     audioRef.current = audio
     const current = () => playback === playbackRef.current
-    audio.src = source
+    audio.src = opened.url
     let following = false
     audio.onplaying = () => {
       if (!current()) return
       setStatus('playing')
       if (following) return
       following = true
-      followTimings(source, controller.signal, playback)
+      followTimings(opened.timings, controller.signal, playback)
     }
     // Also covers pauses we did not ask for, such as media keys or an unplugged headset.
     audio.onpause = () => { if (current() && !audio.ended) setStatus('paused') }
-    audio.onended = () => { if (current()) stop() }
+    audio.onended = () => {
+      if (!current()) return
+      const { keepReading, page, total, onAdvance } = latest.current
+      if (!keepReading || !onAdvance || page >= total) return stop()
+      release()
+      setStatus('loading')
+      setTimings(null)
+      continuationRef.current = { storyId, page: page + 1, voice }
+      onAdvance(page + 1)
+    }
     audio.onerror = () => { if (current()) fail(playbackError()) }
     play(audio, playback)
-  }, [api, audioFactory, fail, followTimings, page, play, stop, storage, storyId, voiceId])
+  }, [audioFactory, fail, followTimings, narrationSource, play, release, stop, storyId])
+  beginRef.current = begin
+
+  const start = useCallback((selectedVoice = voiceId) => {
+    if (narrationSource.needsVoice) {
+      if (!selectedVoice) return
+      try { storage.setItem('sb.voice', selectedVoice) } catch {}
+      setVoiceId(selectedVoice)
+    }
+    stop()
+    return begin(selectedVoice, page)
+  }, [begin, narrationSource, page, stop, storage, voiceId])
+
+  const setKeepReading = useCallback((next) => {
+    try { storage.setItem('sb.keepReading', String(next)) } catch {}
+    setKeepReadingState(next)
+  }, [storage])
 
   const pause = useCallback(() => {
     if (!audioRef.current) return
@@ -159,11 +205,17 @@ export const useNarration = ({ api, storyId, page, audioFactory = () => new Audi
   // Read on demand, so that the page does not re-render as the audio advances.
   const getTime = useCallback(() => audioRef.current?.currentTime ?? 0, [])
 
+  // Any page or story change ends reading, except the turn Keep reading made.
   useEffect(() => {
-    stop()
+    const next = continuationRef.current
+    continuationRef.current = null
+    if (next && next.page === page && next.storyId === storyId) beginRef.current(next.voice, page, audioRef.current)
+    else stop()
   }, [page, storyId, stop])
 
   useEffect(() => () => cancel(false), [cancel])
 
-  return { voices, voicesStatus, voiceId, status, error, timings, getTime, loadVoices, start, pause, resume, stop }
+  useWakeLock(keepReading && (status === 'playing' || status === 'loading'))
+
+  return { voices, voicesStatus, voiceId, status, error, timings, keepReading, setKeepReading, getTime, loadVoices, start, pause, resume, stop }
 }

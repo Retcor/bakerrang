@@ -2,6 +2,7 @@ import axios from 'axios'
 import { db } from '../client/firestoreClient.js'
 import { toVoiceRecord } from '../domain/voice.js'
 import { VOICE_AUDIO_TYPES, voiceMimeType } from '../multer.js'
+import { forgetVoiceRecordings } from './storyRecordingService.js'
 import { createClient as createDeepgramClient } from '@deepgram/sdk'
 let httpClient = axios
 export const _setHttpClient = (client) => { httpClient = client || axios }
@@ -40,8 +41,8 @@ export const convertTextToSpeech = async (input, voice = 'MjGS5hZkkMThMX72MRqu')
 // One request for a whole story page. v4 reads [audio tags] as directions and
 // takes no style or speed setting. The response is newline-delimited JSON with
 // base64 audio and per-character timing (see narrationStream.js).
-export const streamStoryNarration = async (text, voice, { signal } = {}) => httpClient(
-  `${baseUrl}/v1/text-to-speech/${voice}/stream/with-timestamps?output_format=mp3_44100_128`,
+export const streamStoryNarration = async (text, voice, { signal, outputFormat = 'mp3_44100_128' } = {}) => httpClient(
+  `${baseUrl}/v1/text-to-speech/${voice}/stream/with-timestamps?output_format=${outputFormat}`,
   {
     method: 'POST',
     headers: {
@@ -204,7 +205,9 @@ export const setPrimaryVoice = async (userId, voiceId) => {
 }
 
 // A voice already gone at the provider (404) counts as deleted; any other provider
-// failure keeps our record. No replacement primary is chosen here.
+// failure keeps our record. No replacement primary is chosen here. Shared
+// recordings go before the voice record: if that fails the delete reports failure
+// and can be retried.
 export const deleteVoice = async (userId, voiceId) => {
   if (!await userOwnsVoice(userId, voiceId)) throw new VoiceNotFoundError()
   try {
@@ -212,6 +215,7 @@ export const deleteVoice = async (userId, voiceId) => {
   } catch (error) {
     if (!isProviderGone(error)) throw new VoiceProviderError(error)
   }
+  await forgetVoiceRecordings(firestore, userId, voiceId)
   await voices().doc(voiceId).delete()
 }
 

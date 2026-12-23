@@ -272,3 +272,41 @@ describe('read aloud playback controls', () => {
     expect(screen.queryByText(/\[whispers\]/)).toBeNull()
   })
 })
+
+describe('sharing and keep reading entry points', () => {
+  const summary = { id: story.id, title: story.title, createdAt: story.createdAt, pageCount: 2, excerpt: 'First page.', thumbnail: null }
+
+  it.each(['/', '/story/story-1/1'])('opens the share dialog from the story menu on %s', async (route) => {
+    storiesState.stories = [summary]
+    storiesState.api = { getStory: vi.fn().mockResolvedValue(story) }
+    storiesState.updateShare = vi.fn()
+    renderRoute(route)
+    const trigger = await screen.findByRole('button', { name: `Options for ${story.title}` })
+    await userEvent.click(trigger)
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Share' }))
+    expect(await screen.findByRole('button', { name: 'Create link' })).not.toBeNull()
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+  })
+
+  it('labels only shared stories in the library', () => {
+    storiesState.stories = [{ ...summary, shared: true }, { ...summary, id: 'story-2' }]
+    renderRoute('/')
+    expect(screen.getAllByText(/Shared ·/)).toHaveLength(1)
+  })
+
+  it('offers a keyboard-operable Keep reading switch beside the voices', async () => {
+    const narration = { ...narrationState, keepReading: false, setKeepReading: vi.fn(), voicesStatus: 'ready', voices: [{ id: 'v1', name: 'My voice' }] }
+    render(<ReadAloud narration={narration} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Read aloud' }))
+    const toggle = screen.getByRole('switch', { name: 'Keep reading' })
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByText('Turns the page and reads on.')).not.toBeNull()
+    toggle.focus()
+    await userEvent.keyboard(' ')
+    expect(narration.setKeepReading).toHaveBeenCalledWith(true)
+    await userEvent.click(screen.getByRole('menuitemradio', { name: 'My voice' }))
+    expect(narration.start).toHaveBeenCalledWith('v1')
+  })
+})

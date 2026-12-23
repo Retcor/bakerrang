@@ -106,6 +106,20 @@ export const StoriesProvider = ({ children, apiClient, apiBaseUrl, windowObject 
     }
   }, [api, stories])
 
+  // `share` is the server's {shareId, readAloud, voiceId}, or null when not shared.
+  const updateShare = useCallback((id, share) => {
+    setStories((current) => current.map((item) => {
+      if (item.id !== id) return item
+      const { shared, ...summary } = item
+      return share ? { ...summary, shared: true } : summary
+    }))
+    if (!cache.current.has(id)) return
+    const { shareId, shareReadAloud, shareVoiceId, ...story } = cache.current.get(id)
+    cache.current.set(id, share
+      ? { ...story, shareId: share.shareId, shareReadAloud: share.readAloud, ...(share.voiceId ? { shareVoiceId: share.voiceId } : {}) }
+      : story)
+  }, [])
+
   const value = useMemo(() => ({
     api,
     stories,
@@ -115,8 +129,9 @@ export const StoriesProvider = ({ children, apiClient, apiBaseUrl, windowObject 
     getStory,
     seedStory,
     renameStory,
-    deleteStory
-  }), [api, deleteStory, error, getStory, loadStories, renameStory, seedStory, status, stories])
+    deleteStory,
+    updateShare
+  }), [api, deleteStory, error, getStory, loadStories, renameStory, seedStory, status, stories, updateShare])
 
   return <StoriesContext.Provider value={value}>{children}</StoriesContext.Provider>
 }

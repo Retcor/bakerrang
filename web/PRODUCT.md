@@ -77,7 +77,14 @@ Full inventory and architecture: `docs/apps/PhaseC-StoryBook.md`; surface brief:
   kid-safe server-side.
 - **A story** = title, the idea, created date, page texts, one picture (or none) per page, thumbnail,
   picture style and character descriptions — one
-  private Firestore document owned by the user. No sharing, public links, export, or text editing exist.
+  private Firestore document owned by the user until they share it. No export or text editing exists.
+- **Share links (opt in, per story):** anyone with the link can read the story without signing in. They see the
+  title, date, words and pictures, and nothing else from the account. The owner can also switch on **Read aloud**,
+  which records the story once in a cloned voice so anyone with the link can hear it (off by default). Stopping
+  sharing kills the link at once; sharing again makes a new one. Recordings are kept for reuse when sharing stops,
+  and deleted with the story or the voice. Don't call a link private or password protected, and there are no
+  per-person permissions, view counts or expiry. Detail: PhaseC §5.10.
+- **Keep reading:** an off-by-default switch that turns the page and reads on.
 - **Saving:** every completed story auto-saves under a short generated title (from the idea if there is
   none); rename/delete later.
 - **Narration:** cloned voices only; users without one are pointed to Account. No stock voice.
