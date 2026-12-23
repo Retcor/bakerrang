@@ -22,6 +22,8 @@ const Icon = ({ name }) => {
     more: <><circle cx='5' cy='12' r='1.2' /><circle cx='12' cy='12' r='1.2' /><circle cx='19' cy='12' r='1.2' /></>,
     speaker: <><path d='M4 9.5h3.5L12 5.5v13l-4.5-4H4z' /><path d='M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11' /></>,
     pause: <><path d='M8.5 5.5v13' /><path d='M15.5 5.5v13' /></>,
+    play: <path d='M8 5.5l10 6.5-10 6.5z' />,
+    stop: <path d='M7 7h10v10H7z' />,
     pencil: <><path d='M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z' /><path d='M14 7l3 3' /></>,
     trash: <><path d='M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13' /><path d='M10 11v6M14 11v6' /></>,
     check: <path d='M5 12.5l4.5 4.5L19 7.5' />,
@@ -255,13 +257,42 @@ export const ReadAloud = ({ narration }) => {
   const [open, setOpen] = useState(false)
   const dismiss = useCallback(() => setOpen(false), [])
   const ref = useDismiss({ open, onDismiss: dismiss })
-  if (narration.playing) return <button className='sb-aloud is-playing' onClick={narration.stop}><Icon name='pause' />Pause <span>{narration.chunkIndex + 1}/{narration.chunks.length}</span></button>
-  const toggle = () => {
-    const next = !open
-    setOpen(next)
-    if (next) narration.loadVoices()
+  const mainRef = useRef(null)
+  const { status } = narration
+  const idle = status === 'idle'
+
+  // The main button stays the same element in every state, so keyboard focus
+  // survives; anything that removes itself hands focus back to it.
+  const press = () => {
+    if (status === 'loading') return narration.stop()
+    if (status === 'playing') return narration.pause()
+    if (status === 'paused') return narration.resume()
+    setOpen(!open)
+    if (!open) narration.loadVoices()
   }
-  return <div className={`sb-menu sb-aloud-menu ${open ? 'is-open' : ''}`} ref={ref}><button className='sb-aloud' aria-haspopup='true' aria-expanded={open} onClick={toggle}><Icon name='speaker' /><span>Read aloud</span></button><div className='sb-popover sb-voices' role='menu'><h3>Read this page aloud</h3>{narration.voicesStatus === 'loading' && <p>Loading your voices…</p>}{narration.voicesStatus === 'error' && <p role='alert'>Your voices didn’t load. Check your connection and try again.</p>}{narration.voicesStatus === 'ready' && narration.voices?.length === 0 && <><p>Read aloud uses a voice you’ve cloned. You haven’t added one yet.</p><a href={destinations.account.url}>Set up a voice in Account</a></>}{narration.voices?.map((voice) => <button key={voice.id} role='menuitemradio' aria-checked={narration.voiceId === voice.id} onClick={() => { setOpen(false); narration.start(voice.id) }}><i className={narration.voiceId === voice.id ? 'is-selected' : ''} />{voice.name}{voice.isPrimary && <small>Primary</small>}</button>)}{narration.error && <p className='is-danger' role='alert'>Couldn’t read this page aloud. Pick a voice to try again.</p>}</div></div>
+  const choose = (voiceId) => {
+    setOpen(false)
+    mainRef.current?.focus()
+    narration.start(voiceId)
+  }
+  const stop = () => {
+    mainRef.current?.focus()
+    narration.stop()
+  }
+  const labels = {
+    idle: <><Icon name='speaker' /><span>Read aloud</span></>,
+    loading: <><i className='sb-spinner' aria-hidden='true' />Starting…<span className='sb-sr'> cancel</span></>,
+    playing: <><Icon name='pause' />Pause</>,
+    paused: <><Icon name='play' />Resume</>
+  }
+
+  return (
+    <div className={`sb-menu sb-aloud-menu ${idle && open ? 'is-open' : ''}`} ref={ref}>
+      <button ref={mainRef} className={`sb-aloud ${idle ? '' : 'is-playing'}`} aria-haspopup={idle ? 'true' : undefined} aria-expanded={idle ? open : undefined} onClick={press}>{labels[status]}</button>
+      {status === 'paused' && <button className='sb-aloud' aria-label='Stop reading' title='Stop reading' onClick={stop}><Icon name='stop' /></button>}
+      {idle && <div className='sb-popover sb-voices' role='menu'><h3>Read this page aloud</h3>{narration.voicesStatus === 'loading' && <p>Loading your voices…</p>}{narration.voicesStatus === 'error' && <p role='alert'>Your voices didn’t load. Check your connection and try again.</p>}{narration.voicesStatus === 'ready' && narration.voices?.length === 0 && <><p>Read aloud uses a voice you’ve cloned. You haven’t added one yet.</p><a href={destinations.account.url}>Set up a voice in Account</a></>}{narration.voices?.map((voice) => <button key={voice.id} role='menuitemradio' aria-checked={narration.voiceId === voice.id} onClick={() => choose(voice.id)}><i className={narration.voiceId === voice.id ? 'is-selected' : ''} />{voice.name}{voice.isPrimary && <small>Primary</small>}</button>)}{narration.error && <p className='is-danger' role='alert'>Couldn’t read this page aloud. Pick a voice to try again.</p>}</div>}
+    </div>
+  )
 }
 
 const Reader = () => {
@@ -292,7 +323,7 @@ const Reader = () => {
   useEffect(() => { if (story) setReadingPosition(story.id, page, total) }, [page, story, total])
 
   const current = story?.pages?.[page - 1]
-  const narration = useNarration({ api, storyId: id, page, text: current?.reply || '' })
+  const narration = useNarration({ api, storyId: id, page })
   const turn = useCallback((next) => {
     if (next < 1 || next > total || next === page) return
     setDirection(next > page ? 'next' : 'prev')
@@ -329,12 +360,11 @@ const Reader = () => {
     setStory((value) => ({ ...value, title: summary.title }))
   }
   const remove = async () => { await deleteStory(story.id); navigate('/', { replace: true, state: { deleted: story.title } }) }
-  const chunks = narration.chunks.length ? narration.chunks : [cleanStoryText(current.reply)]
 
   return (
     <div className='sb-page sb-reader' onPointerDown={pointerDown} onPointerUp={pointerUp}><ReadingBar title={story.title} saved={location.state?.saved} renaming={renaming} story={story} onRename={() => setRenaming(true)} onCancelRename={() => setRenaming(false)} onSaveRename={saveRename} onDelete={() => setDeleting(true)} narration={narration} />
       <main className={`sb-reader-stage turning-${direction}`}><button className='sb-turn' disabled={page === 1} aria-label='Previous page' onClick={() => turn(page - 1)}><Icon name='left' /></button><div className='sb-book'><div className='sb-spread'>
-        <section className='sb-pageleaf sb-pageleaf--verso'><div className='sb-running'>{story.title}</div><Plate page={current} number={page} title={story.title} /><div className='sb-folio'>{page}</div></section><div className='sb-gutter' /><section className={`sb-pageleaf sb-pageleaf--recto ${narration.playing ? 'is-narrating' : ''}`}><div className='sb-running'>{page > 1 ? story.title : ''}</div><div className='sb-storytext'>{page === 1 && <><h1>{story.title}</h1><p className='sb-byline'>{formatDate(story.createdAt, true)} · {total} pages</p></>}<p>{chunks.map((chunk, index) => <span className={`sb-chunk ${narration.playing && narration.chunkIndex === index ? 'is-current' : ''}`} key={index}>{chunk}{' '}</span>)}</p>{page === total && <div className='sb-end'><em>The end.</em><Link className='br-button br-button--ghost br-button--small' to='/new'>Write another story</Link><Link className='br-button br-button--ghost br-button--small' to='/'>Back to stories</Link></div>}</div><div className='sb-folio'>{page} / {total}</div></section>
+        <section className='sb-pageleaf sb-pageleaf--verso'><div className='sb-running'>{story.title}</div><Plate page={current} number={page} title={story.title} /><div className='sb-folio'>{page}</div></section><div className='sb-gutter' /><section className='sb-pageleaf sb-pageleaf--recto'><div className='sb-running'>{page > 1 ? story.title : ''}</div><div className='sb-storytext'>{page === 1 && <><h1>{story.title}</h1><p className='sb-byline'>{formatDate(story.createdAt, true)} · {total} pages</p></>}<p>{cleanStoryText(current.reply)}</p>{page === total && <div className='sb-end'><em>The end.</em><Link className='br-button br-button--ghost br-button--small' to='/new'>Write another story</Link><Link className='br-button br-button--ghost br-button--small' to='/'>Back to stories</Link></div>}</div><div className='sb-folio'>{page} / {total}</div></section>
                                                                                                                                                                                                                                  </div><nav className='sb-page-rule' aria-label='Pages'>{story.pages.map((item, index) => <button key={index} aria-current={index + 1 === page ? 'page' : undefined} aria-label={`Page ${index + 1}`} onClick={() => turn(index + 1)} />)}<span>Page {page} of {total}</span></nav>
                                                                                                                                                                                                         </div><button className='sb-turn' disabled={page === total} aria-label='Next page' onClick={() => turn(page + 1)}><Icon name='right' /></button>
       </main>

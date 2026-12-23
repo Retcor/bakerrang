@@ -11,8 +11,11 @@ console.log(`Firestore project: ${projectId}`)
 // Sentinel factory for atomic field ops (e.g. FieldValue.increment(1)).
 export const FieldValue = Firestore.FieldValue
 
+let accessDb = db
+export const _setAccessDb = (database) => { accessDb = database || db }
+
 export const userCanAccess = async (userId, recordId, collection) => {
-  const query = db
+  const query = accessDb
     .collection(collection)
     .where('userId', '==', userId)
     .where('id', '==', recordId)

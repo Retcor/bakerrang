@@ -945,7 +945,11 @@ input {
 
 .sb-aloud span:last-child {
   color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
+}
+
+.sb-aloud-menu {
+  display: flex;
+  gap: 6px;
 }
 
 .sb-voices {
@@ -1078,18 +1082,6 @@ input {
   margin: 0 0 1.6em !important;
   color: var(--sb-page-ink-3);
   font: 500 13px "Archivo", sans-serif;
-}
-
-.sb-chunk {
-  transition: color 300ms ease;
-}
-
-.is-narrating .sb-chunk {
-  color: var(--sb-page-dim);
-}
-
-.is-narrating .sb-chunk.is-current {
-  color: var(--sb-page-ink);
 }
 
 .sb-end {

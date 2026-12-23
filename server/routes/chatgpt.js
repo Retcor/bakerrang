@@ -1,5 +1,5 @@
 import express from 'express'
-import { image, promptStory, translateUtterance } from '../services/chatgptService.js'
+import { image, narratedStory, promptStory, translateUtterance } from '../services/chatgptService.js'
 import { POLYGLOT_LANGUAGES } from '../domain/polyglotLanguages.js'
 import { noStore, translateLimiter } from '../middleware/contentSecurity.js'
 import { logProviderError } from '../logging/providerError.js'
@@ -37,6 +37,8 @@ router.post('/story', noStore, async (req, res) => {
   const idea = req.body.idea.trim()
   if (codePointLength(idea) < 1 || codePointLength(idea) > 1000) return invalid(res, 'story', 'body')
   try {
+    if (req.body.format === 'narrated') return res.json({ pages: await narratedStory(idea) })
+    // Plain text is what cached copies of the older web app still expect.
     res.type('text/plain').send(await promptStory(idea))
   } catch (error) {
     logProviderError('story', error)

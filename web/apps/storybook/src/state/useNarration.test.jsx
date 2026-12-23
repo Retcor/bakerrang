@@ -23,6 +23,7 @@ const audio = ({ errorOnLoad = false } = {}) => {
       value.onerror?.(new Event('error'))
     })
   })
+  value.begin = () => value.onplaying?.(new Event('playing'))
   value.fail = () => value.onerror?.(new Event('error'))
   value.finish = () => value.onended?.(new Event('ended'))
   return value
@@ -32,13 +33,13 @@ describe('narration', () => {
   it('loads cloned voices lazily and remembers the selected voice', async () => {
     const api = { listVoices: vi.fn().mockResolvedValue([{ id: 'primary', name: 'Reader', isPrimary: true }]), narrationUrl: vi.fn().mockResolvedValue('/audio') }
     const storage = { getItem: vi.fn(() => null), setItem: vi.fn() }
-    const { result } = renderHook(() => useNarration({ api, storyId: 'a', page: 1, text: 'Hello.', audioFactory: audio, storage }))
+    const { result } = renderHook(() => useNarration({ api, storyId: 'a', page: 1, audioFactory: audio, storage }))
     expect(api.listVoices).not.toHaveBeenCalled()
     await act(() => result.current.loadVoices())
     expect(result.current.voicesStatus).toBe('ready')
-    act(() => result.current.start('primary'))
+    act(() => { result.current.start('primary') })
     expect(storage.setItem).toHaveBeenCalledWith('sb.voice', 'primary')
-    await waitFor(() => expect(result.current.playing).toBe(true))
+    await waitFor(() => expect(result.current.status).toBe('loading'))
   })
 
   it('ignores the browser error caused by intentional source teardown and can restart', async () => {
@@ -46,19 +47,19 @@ describe('narration', () => {
     const second = audio()
     const factory = vi.fn().mockReturnValueOnce(first).mockReturnValue(second)
     const api = { listVoices: vi.fn(), narrationUrl: vi.fn().mockResolvedValue('/audio') }
-    const { result } = renderHook(() => useNarration({ api, storyId: 'a', page: 1, text: 'Hello.', audioFactory: factory, storage: localStorage }))
+    const { result } = renderHook(() => useNarration({ api, storyId: 'a', page: 1, audioFactory: factory, storage: localStorage }))
 
-    act(() => result.current.start('voice'))
+    act(() => { result.current.start('voice') })
     await waitFor(() => expect(first.play).toHaveBeenCalled())
     act(() => result.current.stop())
     await waitFor(() => expect(first.teardownError).toHaveBeenCalled())
     expect(result.current.error).toBeNull()
-    expect(result.current.playing).toBe(false)
-    expect(result.current.chunkIndex).toBe(-1)
+    expect(result.current.status).toBe('idle')
 
-    act(() => result.current.start('voice'))
+    act(() => { result.current.start('voice') })
     await waitFor(() => expect(second.play).toHaveBeenCalled())
-    expect(result.current.playing).toBe(true)
+    act(() => second.begin())
+    expect(result.current.status).toBe('playing')
   })
 
   it('stops without an error on page and story changes', async () => {
@@ -67,21 +68,21 @@ describe('narration', () => {
     const third = audio({ errorOnLoad: true })
     const factory = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(second).mockReturnValue(third)
     const api = { listVoices: vi.fn(), narrationUrl: vi.fn().mockResolvedValue('/audio') }
-    const { result, rerender, unmount } = renderHook(({ storyId, page }) => useNarration({ api, storyId, page, text: 'Hello.', audioFactory: factory, storage: localStorage }), { initialProps: { storyId: 'a', page: 1 } })
+    const { result, rerender, unmount } = renderHook(({ storyId, page }) => useNarration({ api, storyId, page, audioFactory: factory, storage: localStorage }), { initialProps: { storyId: 'a', page: 1 } })
 
-    act(() => result.current.start('voice'))
+    act(() => { result.current.start('voice') })
     await waitFor(() => expect(first.play).toHaveBeenCalled())
     rerender({ storyId: 'a', page: 2 })
     await waitFor(() => expect(first.teardownError).toHaveBeenCalled())
     expect(result.current.error).toBeNull()
 
-    act(() => result.current.start('voice'))
+    act(() => { result.current.start('voice') })
     await waitFor(() => expect(second.play).toHaveBeenCalled())
     rerender({ storyId: 'b', page: 2 })
     await waitFor(() => expect(second.teardownError).toHaveBeenCalled())
     expect(result.current.error).toBeNull()
 
-    act(() => result.current.start('voice'))
+    act(() => { result.current.start('voice') })
     await waitFor(() => expect(third.play).toHaveBeenCalled())
     unmount()
     await waitFor(() => expect(third.teardownError).toHaveBeenCalled())
@@ -94,31 +95,105 @@ describe('narration', () => {
     const second = audio()
     const factory = vi.fn().mockReturnValueOnce(first).mockReturnValue(second)
     const api = { listVoices: vi.fn(), narrationUrl: vi.fn().mockResolvedValue('/audio') }
-    const { result } = renderHook(() => useNarration({ api, storyId: 'a', page: 1, text: 'Hello.', audioFactory: factory, storage: localStorage }))
+    const { result } = renderHook(() => useNarration({ api, storyId: 'a', page: 1, audioFactory: factory, storage: localStorage }))
 
-    act(() => result.current.start('voice'))
+    act(() => { result.current.start('voice') })
     await waitFor(() => expect(first.play).toHaveBeenCalled())
     const staleError = first.onerror
-    act(() => result.current.start('voice'))
+    act(() => { result.current.start('voice') })
     await waitFor(() => expect(second.play).toHaveBeenCalled())
+    act(() => second.begin())
     act(() => staleError(new Event('error')))
 
     expect(second.pause).not.toHaveBeenCalled()
-    expect(result.current.playing).toBe(true)
+    expect(result.current.status).toBe('playing')
     expect(result.current.error).toBeNull()
   })
 
   it('reports a genuine error from the active playback', async () => {
     const current = audio({ errorOnLoad: true })
     const api = { listVoices: vi.fn(), narrationUrl: vi.fn().mockResolvedValue('/audio') }
-    const { result } = renderHook(() => useNarration({ api, storyId: 'a', page: 1, text: 'Hello.', audioFactory: () => current, storage: localStorage }))
+    const { result } = renderHook(() => useNarration({ api, storyId: 'a', page: 1, audioFactory: () => current, storage: localStorage }))
 
-    act(() => result.current.start('voice'))
+    act(() => { result.current.start('voice') })
     await waitFor(() => expect(current.play).toHaveBeenCalled())
     act(() => current.fail())
 
     await waitFor(() => expect(result.current.error?.message).toBe('Could not read this page aloud'))
-    expect(result.current.playing).toBe(false)
-    expect(result.current.chunkIndex).toBe(-1)
+    expect(result.current.status).toBe('idle')
+  })
+
+  const active = async (player = audio()) => {
+    const api = { listVoices: vi.fn(), narrationUrl: vi.fn().mockResolvedValue('/audio') }
+    const factory = vi.fn(() => player)
+    const hook = renderHook(() => useNarration({ api, storyId: 'a', page: 2, audioFactory: factory, storage: localStorage }))
+    await act(() => hook.result.current.start('voice'))
+    return { ...hook, api, factory, player }
+  }
+
+  it('asks for one audio stream per page and pauses and resumes it in place', async () => {
+    const { result, api, factory, player } = await active()
+    expect(api.narrationUrl).toHaveBeenCalledWith('a', 2, 'voice', { signal: expect.any(AbortSignal) })
+    expect(result.current.status).toBe('loading')
+    act(() => player.begin())
+
+    act(() => result.current.pause())
+    expect(result.current.status).toBe('paused')
+    expect(player.pause).toHaveBeenCalledTimes(1)
+    expect(player.src).toBe('/audio')
+
+    act(() => result.current.resume())
+    expect(result.current.status).toBe('playing')
+    expect(player.play).toHaveBeenCalledTimes(2)
+    expect(factory).toHaveBeenCalledTimes(1)
+
+    act(() => player.onpause(new Event('pause')))
+    expect(result.current.status).toBe('paused')
+    act(() => player.finish())
+    expect(result.current.status).toBe('idle')
+    expect(player.src).toBe('')
+  })
+
+  it('surfaces a failed resume but not a play interrupted by pause', async () => {
+    const { result, player } = await active()
+    act(() => player.begin())
+    act(() => result.current.pause())
+
+    player.play.mockRejectedValueOnce(Object.assign(new Error('interrupted'), { name: 'AbortError' }))
+    await act(async () => result.current.resume())
+    expect(result.current.error).toBeNull()
+
+    act(() => result.current.pause())
+    player.play.mockRejectedValueOnce(new Error('connection dropped'))
+    await act(async () => result.current.resume())
+    expect(result.current.error?.message).toBe('connection dropped')
+    expect(result.current.status).toBe('idle')
+  })
+
+  it('cancels a pending token request on stop without reporting an error', async () => {
+    let signal
+    let reject
+    const api = { listVoices: vi.fn(), narrationUrl: vi.fn((storyId, page, voice, options) => new Promise((_resolve, _reject) => { signal = options.signal; reject = _reject })) }
+    const factory = vi.fn(audio)
+    const { result } = renderHook(() => useNarration({ api, storyId: 'a', page: 1, audioFactory: factory, storage: localStorage }))
+
+    act(() => { result.current.start('voice') })
+    expect(result.current.status).toBe('loading')
+    await act(async () => {
+      result.current.stop()
+      reject(new Error('aborted'))
+    })
+    expect(signal.aborted).toBe(true)
+    expect(result.current.status).toBe('idle')
+    expect(result.current.error).toBeNull()
+    expect(factory).not.toHaveBeenCalled()
+  })
+
+  it('reports a token request failure', async () => {
+    const api = { listVoices: vi.fn(), narrationUrl: vi.fn().mockRejectedValue(new Error('no token')) }
+    const { result } = renderHook(() => useNarration({ api, storyId: 'a', page: 1, storage: localStorage }))
+    await act(() => result.current.start('voice'))
+    expect(result.current.error?.message).toBe('no token')
+    expect(result.current.status).toBe('idle')
   })
 })

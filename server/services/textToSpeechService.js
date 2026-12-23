@@ -37,6 +37,27 @@ export const convertTextToSpeech = async (input, voice = 'MjGS5hZkkMThMX72MRqu')
   return httpClient(url, options)
 }
 
+// One request for a whole story page. v4 reads [audio tags] as directions and
+// takes no style or speed setting.
+export const streamStoryNarration = async (text, voice, { signal } = {}) => httpClient(
+  `${baseUrl}/v1/text-to-speech/${voice}/stream?output_format=mp3_44100_128`,
+  {
+    method: 'POST',
+    headers: {
+      accept: 'audio/mpeg',
+      'content-type': 'application/json',
+      'xi-api-key': apiKey
+    },
+    responseType: 'stream',
+    signal,
+    data: {
+      text,
+      model_id: 'eleven_v4',
+      voice_settings: { stability: 0.5, similarity_boost: 0.75 }
+    }
+  }
+)
+
 export class VoiceNotFoundError extends Error {
   constructor () { super('Voice not found'); this.name = 'VoiceNotFoundError' }
 }

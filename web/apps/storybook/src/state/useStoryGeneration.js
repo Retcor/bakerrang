@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { deriveTitle, splitPages } from '../text.js'
+import { deriveTitle } from '../text.js'
 
 export const compressImage = (base64, maxWidth = 400, quality = 0.82) => new Promise((resolve, reject) => {
   const image = new window.Image()
@@ -46,7 +46,8 @@ export const useStoryGeneration = ({ api, onSaved, imageProcessor = compressImag
     setState({ ...initialState, phase: 'writing', idea })
     try {
       const written = await api.writeStory(idea, { signal: controller.signal })
-      const replies = splitPages(written)
+      const drafts = written.filter((page) => page?.reply?.trim())
+      const replies = drafts.map((page) => page.reply)
       if (!replies.length) throw new Error('The story came back empty')
       setState((current) => ({ ...current, phase: 'drawing', total: replies.length, done: Array(replies.length).fill(false), pages: replies.map((reply) => ({ reply, image: null })) }))
 
@@ -68,7 +69,7 @@ export const useStoryGeneration = ({ api, onSaved, imageProcessor = compressImag
         if (pictures[index]) {
           try { image = await imageProcessor(pictures[index], 400, 0.82) } catch {}
         }
-        return { reply, image }
+        return { reply, narration: drafts[index].narration, image }
       }))
       let thumbnail = null
       if (pictures[0]) {

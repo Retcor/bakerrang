@@ -1,4 +1,5 @@
 import { db } from '../client/firestoreClient.js'
+import { NARRATION_MAX, sanitizeNarration, stripTags } from '../domain/narration.js'
 
 const STORIES = 'storybooks'
 const STORY_ID = /^[A-Za-z0-9-]{1,64}$/
@@ -38,7 +39,9 @@ const validateStory = (input) => {
     if (!page || typeof page !== 'object' || Array.isArray(page)) invalid('Story page is invalid')
     if (typeof page.reply !== 'string' || page.reply.length > 5000) invalid('Story page text is invalid')
     if (page.image !== null && typeof page.image !== 'string') invalid('Story page image is invalid')
-    return { reply: page.reply, image: page.image }
+    if (page.narration === undefined) return { reply: page.reply, image: page.image }
+    if (typeof page.narration !== 'string' || page.narration.length > NARRATION_MAX) invalid('Story page narration is invalid')
+    return { reply: page.reply, image: page.image, narration: sanitizeNarration(page.narration) }
   })
 
   return {
@@ -51,11 +54,9 @@ const validateStory = (input) => {
   }
 }
 
-const cleanFormatting = (value) => String(value || '')
+const cleanFormatting = (value) => stripTags(String(value || '')
   .replace(/^\s*#{1,6}\s+[^\n]*(?:\n+|$)/, '')
-  .replace(/\*\*|__|\*|_/g, '')
-  .replace(/\s+/g, ' ')
-  .trim()
+  .replace(/\*\*|__|\*|_/g, ''))
 
 const capExcerpt = (value) => {
   if (value.length <= 160) return value
