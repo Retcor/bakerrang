@@ -173,7 +173,7 @@ export const ShareDialog = ({ storyId, title, api, accountUrl, onShareChange, on
           </select>
         </label>
         {/* Asked for separately: each recording costs money, and arrow keys step through a select. */}
-        {share.readAloud && !recording && voiceId !== share.voiceId && <Button variant='ghost' size='small' disabled={busy} onClick={() => record(voiceId)}>Record in this voice</Button>}
+        {share.readAloud && !recording && voiceId && voiceId !== share.voiceId && <Button variant='ghost' size='small' disabled={busy} onClick={() => record(voiceId)}>Record in this voice</Button>}
         {recording && <div className='sb-share__progress'><span role='status'>Recording page {recording.page} of {recording.total}…</span><button type='button' className='sb-quiet' onClick={cancelRecording}>Cancel</button></div>}
       </>
     )

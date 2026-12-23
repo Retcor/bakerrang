@@ -188,6 +188,17 @@ describe('recording for a shared story', () => {
     expect((await screen.findByRole('alert')).textContent).toContain(message)
   })
 
+  it('never offers to record again while the saved voice is being filled in', async () => {
+    const seen = []
+    const observer = new MutationObserver(() => seen.push(Boolean(screen.queryByText('Record in this voice'))))
+    observer.observe(document.body, { childList: true, subtree: true })
+    await openShared({ shareReadAloud: true, shareVoiceId: 'main' })
+    await waitFor(() => expect(screen.getByLabelText('Voice').value).toBe('main'))
+    observer.disconnect()
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen).not.toContain(true)
+  })
+
   it('turns read aloud off and records again only once a new voice is confirmed', async () => {
     const pending = deferredPages()
     await openShared({ shareReadAloud: true, shareVoiceId: 'main' })
