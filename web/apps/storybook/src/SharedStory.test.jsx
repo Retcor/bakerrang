@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -53,6 +53,8 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const open = (path = '/shared/link') => render(<MemoryRouter initialEntries={[path]}><AppRoutes /></MemoryRouter>)
 const ready = () => screen.findByRole('heading', { name: shared.title })
+// The controls are in the top bar on a desktop and the bottom one on a phone.
+const bar = (role = 'banner', name) => within(screen.getByRole(role, { name }))
 const next = () => screen.getAllByRole('button', { name: 'Next page' })[0]
 
 describe('shared story', () => {
@@ -61,8 +63,8 @@ describe('shared story', () => {
     open()
     await ready()
     expect(api.getSharedStory).toHaveBeenCalledWith('link')
-    expect(screen.getByRole('button', { name: 'Read aloud' })).not.toBeNull()
-    expect(screen.getByRole('switch', { name: 'Keep reading' }).getAttribute('aria-checked')).toBe('false')
+    expect(bar().getByRole('button', { name: 'Read aloud' })).not.toBeNull()
+    expect(bar().getByRole('switch', { name: 'Keep reading' }).getAttribute('aria-checked')).toBe('false')
     expect(screen.getByRole('link', { name: 'Made with Story Book' }).getAttribute('href')).toBe('/')
     for (const name of [/Account/, /Switch app/, /Sign in/, /Options for/]) expect(screen.queryByRole('button', { name })).toBeNull()
     expect(screen.queryByRole('menu')).toBeNull()
@@ -97,30 +99,30 @@ describe('shared story', () => {
   it('plays, pauses and reads on through the pages in one audio element', async () => {
     open()
     await ready()
-    await userEvent.click(screen.getByRole('switch', { name: 'Keep reading' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Read aloud' }))
+    await userEvent.click(bar().getByRole('switch', { name: 'Keep reading' }))
+    await userEvent.click(bar().getByRole('button', { name: 'Read aloud' }))
     await waitFor(() => expect(players[0]?.play).toHaveBeenCalled())
     expect(players[0].src).toBe('/shared/link/pages/1/audio')
     await act(async () => players[0].onplaying())
-    await userEvent.click(screen.getByRole('button', { name: 'Pause' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Resume' }))
+    await userEvent.click(bar().getByRole('button', { name: 'Pause' }))
+    await userEvent.click(bar().getByRole('button', { name: 'Resume' }))
     await act(async () => players[0].onended())
     await waitFor(() => expect(players[0].src).toBe('/shared/link/pages/2/audio'))
     expect(players).toHaveLength(1)
     expect(screen.getByText('The end.')).not.toBeNull()
     await act(async () => players[0].onplaying())
     await act(async () => players[0].onended())
-    expect(screen.getByRole('button', { name: 'Read aloud' })).not.toBeNull()
+    expect(bar().getByRole('button', { name: 'Read aloud' })).not.toBeNull()
   })
 
   it('stops reading when the visitor turns the page', async () => {
     open('/shared/link/1')
     await ready()
-    await userEvent.click(screen.getByRole('button', { name: 'Read aloud' }))
+    await userEvent.click(bar().getByRole('button', { name: 'Read aloud' }))
     await waitFor(() => expect(players[0]?.play).toHaveBeenCalled())
     await userEvent.click(next())
     expect(players[0].pause).toHaveBeenCalled()
-    expect(screen.getByRole('button', { name: 'Read aloud' })).not.toBeNull()
+    expect(bar().getByRole('button', { name: 'Read aloud' })).not.toBeNull()
   })
 
   it('sets the title and asks not to be indexed only while open', async () => {
@@ -150,5 +152,41 @@ describe('shared story', () => {
   it('keeps the rest of the app behind sign-in', async () => {
     open('/story/story-1/1')
     expect(screen.getByRole('heading', { name: /Type an idea/ })).not.toBeNull()
+  })
+})
+
+describe('shared story sounds', () => {
+  it('offers the switch, on, only when the story has sounds', async () => {
+    api.getSharedStory.mockResolvedValue({ ...shared, sounds: true })
+    open()
+    await ready()
+    const toggle = bar().getByRole('switch', { name: 'Sound effects' })
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    expect(bar().getByText('Plays background and timed sounds.')).not.toBeNull()
+    await userEvent.click(toggle)
+    expect(localStorage.getItem('sb.sharedSounds')).toBe('false')
+  })
+
+  it('repeats the controls beside the page changer for phones', async () => {
+    api.getSharedStory.mockResolvedValue({ ...shared, sounds: true })
+    open()
+    await ready()
+    const bottom = bar('navigation', 'Page controls')
+    await userEvent.click(bottom.getByRole('switch', { name: 'Keep reading' }))
+    expect(bar().getByRole('switch', { name: 'Keep reading' }).getAttribute('aria-checked')).toBe('true')
+    expect(bottom.getByRole('switch', { name: 'Sound effects' })).not.toBeNull()
+    await userEvent.click(bottom.getByRole('button', { name: 'Read aloud' }))
+    await waitFor(() => expect(players.at(-1)?.play).toHaveBeenCalled())
+  })
+
+  it('asks for no sounds when the story has none', async () => {
+    api.getSharedStory.mockResolvedValue({ ...shared, sounds: false })
+    api.sharedSounds = vi.fn()
+    open()
+    await ready()
+    expect(screen.queryByRole('switch', { name: 'Sound effects' })).toBeNull()
+    await userEvent.click(bar().getByRole('button', { name: 'Read aloud' }))
+    await waitFor(() => expect(players[0]?.play).toHaveBeenCalled())
+    expect(api.sharedSounds).not.toHaveBeenCalled()
   })
 })

@@ -43,3 +43,13 @@ export const voiceEditLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: 'Too many requests. Please wait a moment.' }
 })
+
+// Making a story's sounds calls two providers many times over.
+export const soundsLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 30,
+  keyGenerator: userKey,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many sound requests. Please try again later.' }
+})

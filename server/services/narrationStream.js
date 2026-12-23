@@ -7,9 +7,10 @@ const MAX_LINE_BYTES = 8 * 1024 * 1024
 // only the decoded audio. Lines are split on bytes and decoded whole, so a
 // character cut in two by the network is never decoded in halves.
 export class NarrationStream extends Transform {
-  constructor ({ onAlignment = () => {}, onEnd = async () => {}, maxLineBytes = MAX_LINE_BYTES } = {}) {
+  constructor ({ onAlignment = () => {}, onAudio = () => {}, onEnd = async () => {}, maxLineBytes = MAX_LINE_BYTES } = {}) {
     super()
     this.onAlignment = onAlignment
+    this.onAudio = onAudio
     this.onEnd = onEnd
     this.maxLineBytes = maxLineBytes
     this.parts = []
@@ -63,7 +64,9 @@ export class NarrationStream extends Transform {
     if (!message || typeof message !== 'object') throw new Error('Malformed narration line')
 
     if (typeof message.audio_base64 === 'string' && message.audio_base64) {
-      this.push(Buffer.from(message.audio_base64, 'base64'))
+      const audio = Buffer.from(message.audio_base64, 'base64')
+      this.onAudio(audio)
+      this.push(audio)
     } else if (message.error || message.detail) {
       throw new Error('Narration provider reported an error')
     }

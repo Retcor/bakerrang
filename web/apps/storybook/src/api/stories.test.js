@@ -28,6 +28,18 @@ describe('Story Book API', () => {
     expect(getJson).toHaveBeenCalledWith('https://api.example.test/storybook/narration/opaque/timings', { signal })
   })
 
+  it('fetches, makes and shares sounds', async () => {
+    const request = vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve({ sounds: 'made' }) })
+    const getJson = vi.fn().mockResolvedValue({ sounds: null })
+    const api = createStoriesApi({ apiClient: { request, getJson }, apiBaseUrl: '' })
+    const { signal } = new AbortController()
+    expect(await api.getSounds('a b', { signal })).toBeNull()
+    expect(await api.makeSounds('a b', { replace: true, signal })).toBe('made')
+    await api.sharedSounds('link', { signal })
+    expect(getJson.mock.calls).toEqual([['/storybook/a%20b/sounds', { signal }], ['/shared/link/sounds', { signal }]])
+    expect(request).toHaveBeenCalledWith('/storybook/a%20b/sounds', { method: 'POST', body: { replace: true }, signal })
+  })
+
   it('tolerates a story reply with no title or characters', async () => {
     const request = vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve({ pages: [{ reply: 'Hi.' }] }) })
     const api = createStoriesApi({ apiClient: { request }, apiBaseUrl: '' })

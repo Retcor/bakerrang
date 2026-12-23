@@ -4,7 +4,7 @@ import { Button } from '@bakerrang/web-ui'
 import { useStories } from './state/StoriesProvider.jsx'
 import { useNarration } from './state/useNarration.js'
 import { recordedNarration } from './state/narrationSources.js'
-import { KeepReadingSwitch, ReadAloud } from './components/ReadAloud.jsx'
+import { KeepReadingSwitch, ReadAloud, SoundsSwitch } from './components/ReadAloud.jsx'
 import { ReadingSpread, usePageTurning } from './components/ReadingSpread.jsx'
 import { formatDate } from './format.js'
 
@@ -61,7 +61,8 @@ const Shared = ({ shareId }) => {
     if (story && page !== requested) navigate(`/shared/${shareId}/${page}`, { replace: true })
   }, [navigate, page, requested, shareId, story])
 
-  const source = useMemo(() => recordedNarration(api, shareId), [api, shareId])
+  const hasSounds = Boolean(story?.sounds)
+  const source = useMemo(() => recordedNarration(api, shareId, hasSounds), [api, shareId, hasSounds])
   const show = (next) => {
     setDirection(next > page ? 'next' : 'prev')
     navigate(`/shared/${shareId}/${next}`)
@@ -79,17 +80,19 @@ const Shared = ({ shareId }) => {
   if (status === 'gone' || (story && !story.pages?.length)) return <Message heading='This story isn’t being shared.'><p>The link may be incomplete, or whoever shared it has stopped.</p></Message>
   if (status === 'error') return <Message heading='This story didn’t load.'><p>Check your connection, then try again.</p><Button variant='ghost' onClick={() => load()}>Try again</Button></Message>
 
+  const switches = <><KeepReadingSwitch narration={narration} />{story.sounds && <SoundsSwitch narration={narration} shared />}</>
+
   return (
-    <div className='sb-page sb-reader' {...gestures}>
+    <div className={`sb-page sb-reader ${story.readAloud ? 'has-switches' : ''}`} {...gestures}>
       <header className='sb-readingbar sb-sharedbar'>
         <div className='sb-sharedbar__inner'>
           <MadeWith />
           <div className='sb-sharedbar__title'>{story.title}</div>
-          <div className='sb-sharedbar__controls'>{story.readAloud && <><ReadAloud narration={narration} plain /><KeepReadingSwitch narration={narration} /></>}</div>
+          <div className='sb-sharedbar__controls sb-desktop-only'>{story.readAloud && <><ReadAloud narration={narration} plain />{switches}</>}</div>
           {narration.error && <p className='sb-sharedbar__error' role='alert'>Couldn’t read this page aloud. Try again.</p>}
         </div>
       </header>
-      <ReadingSpread storyKey={shareId} title={story.title} byline={`${formatDate(story.createdAt, true)} · ${total} pages`} pages={story.pages} page={page} direction={direction} onTurn={turn} narration={narration} />
+      <ReadingSpread storyKey={shareId} title={story.title} byline={`${formatDate(story.createdAt, true)} · ${total} pages`} pages={story.pages} page={page} direction={direction} onTurn={turn} narration={narration} pageBarExtra={story.readAloud && <><div className='sb-pagebar__switches'>{switches}</div><ReadAloud narration={narration} plain /></>} />
     </div>
   )
 }

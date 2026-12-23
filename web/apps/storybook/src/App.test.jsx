@@ -310,3 +310,73 @@ describe('sharing and keep reading entry points', () => {
     expect(narration.start).toHaveBeenCalledWith('v1')
   })
 })
+
+describe('sound effects', () => {
+  const narration = (extra) => ({ ...narrationState, setSounds: vi.fn(), forgetSounds: vi.fn(), setKeepReading: vi.fn(), voicesStatus: 'ready', voices: [{ id: 'v1', name: 'My voice' }], ...extra })
+
+  it('are a switch beside Keep reading, and loading says when they are being prepared', async () => {
+    const state = narration({ sounds: false })
+    const view = render(<ReadAloud narration={state} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Read aloud' }))
+    const toggle = screen.getByRole('switch', { name: 'Sound effects' })
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByText('Adds background and timed sounds. The first time takes a moment.')).not.toBeNull()
+    await userEvent.click(toggle)
+    expect(state.setSounds).toHaveBeenCalledWith(true)
+    view.unmount()
+    render(<ReadAloud narration={narration({ status: 'loading', preparing: true })} />)
+    expect(screen.getByRole('button', { name: /Preparing sounds… cancel/ })).not.toBeNull()
+  })
+
+  const openDialog = async (makeSounds) => {
+    narrationState = narration()
+    storiesState.api = { makeSounds }
+    renderRoute('/story/story-1/1')
+    const trigger = await screen.findByRole('button', { name: `Options for ${story.title}` })
+    await userEvent.click(trigger)
+    await userEvent.click(screen.getByRole('menuitem', { name: 'New sounds' }))
+    expect(narrationState.stop).toHaveBeenCalled()
+    expect(screen.getByRole('heading', { name: /New sounds for/ }).textContent).toBe(`New sounds for ${story.title}?`)
+    expect(screen.getByText(/replaces the story’s background and effects/)).not.toBeNull()
+    return trigger
+  }
+  const make = () => userEvent.click(screen.getByRole('button', { name: 'Make new sounds' }))
+
+  it('can be replaced from the reader, which switches them on', async () => {
+    const makeSounds = vi.fn().mockRejectedValueOnce(new Error('down')).mockResolvedValue({})
+    const trigger = await openDialog(makeSounds)
+    fireEvent.keyDown(document.body, { key: 'ArrowRight' })
+    expect(screen.queryByText('The end.')).toBeNull()
+    await make()
+    expect(await screen.findByText('New sounds couldn’t be made. The old ones are still there. Try again.')).not.toBeNull()
+    expect(narrationState.setSounds).not.toHaveBeenCalled()
+    await make()
+    expect(await screen.findByText('New sounds are ready. Press Read aloud to hear them.')).not.toBeNull()
+    expect(makeSounds).toHaveBeenLastCalledWith(story.id, { replace: true, signal: expect.any(AbortSignal) })
+    expect(narrationState.forgetSounds).toHaveBeenCalled()
+    expect(narrationState.setSounds).toHaveBeenCalledWith(true)
+    const close = screen.getByRole('button', { name: 'Close' })
+    expect(document.activeElement).toBe(close)
+    await userEvent.click(close)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+  })
+
+  it('stop being made when the dialog is cancelled', async () => {
+    let signal
+    await openDialog(vi.fn((id, options) => { signal = options.signal; return new Promise(() => {}) }))
+    await make()
+    expect(screen.getByText('Making new sounds…')).not.toBeNull()
+    await userEvent.keyboard('{Escape}')
+    expect(signal.aborted).toBe(true)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(narrationState.setSounds).not.toHaveBeenCalled()
+  })
+
+  it('are not offered from the library', async () => {
+    storiesState.stories = [{ id: story.id, title: story.title, createdAt: story.createdAt, pageCount: 2, excerpt: 'First page.', thumbnail: null }]
+    renderRoute('/')
+    await userEvent.click(screen.getByRole('button', { name: `Options for ${story.title}` }))
+    expect(screen.queryByRole('menuitem', { name: 'New sounds' })).toBeNull()
+  })
+})

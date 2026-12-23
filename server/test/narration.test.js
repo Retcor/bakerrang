@@ -13,6 +13,7 @@ import {
 } from '../services/speechTokenService.js'
 import { _setDb as _setTimingDb, playIdFor } from '../services/narrationTimingService.js'
 import { _setDb, getStorybooks } from '../services/storybookService.js'
+import { _setDb as _setShareDb } from '../services/storyShareService.js'
 import { _setHttpClient } from '../services/textToSpeechService.js'
 import { FakeDb } from './helpers/fakeDb.js'
 
@@ -39,6 +40,7 @@ beforeEach(() => {
   firestore = new FakeDb()
   _setDb(firestore)
   _setTimingDb(firestore)
+  _setShareDb(firestore)
   _setAccessDb(firestore)
   firestore.seed('voices/voice-a', { id: 'voice-a', userId: 'A' })
   firestore.seed('voices/voice-b', { id: 'voice-b', userId: 'B' })
@@ -46,7 +48,7 @@ beforeEach(() => {
   firestore.seed('storybooks/story-b', stored('story-b', 'B'))
 })
 
-afterEach(() => { _setDb(); _setTimingDb(); _setAccessDb(); _setOpenAI(); _setHttpClient() })
+afterEach(() => { _setDb(); _setTimingDb(); _setShareDb(); _setAccessDb(); _setOpenAI(); _setHttpClient() })
 after(async () => new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve())))
 
 const request = (path, { user = 'A', body, ...options } = {}) => fetch(`${baseUrl}${path}`, {
@@ -250,7 +252,7 @@ test('narration streams the saved page with the exact v4 request', async () => {
   assert.equal(await response.text(), 'mp3-bytes')
 
   const { signal, headers, ...options } = calls[0].options
-  assert.equal(calls[0].url, 'https://api.elevenlabs.io/v1/text-to-speech/voice-a/stream/with-timestamps?output_format=mp3_44100_128')
+  assert.equal(calls[0].url, 'https://api.elevenlabs.io/v1/text-to-speech/voice-a/stream/with-timestamps?output_format=mp3_44100_96')
   assert.ok(signal instanceof AbortSignal)
   assert.equal(headers['xi-api-key'], process.env.ELEVEN_LABS_API_KEY)
   assert.equal(headers.accept, 'application/json')
@@ -360,7 +362,9 @@ test('timings are saved for the play and served only to its owner', async () => 
   assert.deepEqual(await other.json(), { error: 'Narration not found' })
   assert.equal((await request('/storybook/narration/garbage/timings')).status, 404)
 
-  // A token for another play must not be given this play's words.
+  // Another play of the page gets the words of the saved reading, never a live play's.
+  assert.deepEqual(await (await request(`/storybook/narration/${token()}/timings`)).json(), expected)
+  firestore.remove('story_recordings/story-a_1_voice-a')
   const stale = await request(`/storybook/narration/${token()}/timings`)
   assert.deepEqual(await stale.json(), { words: [], starts: [], done: false })
 })
