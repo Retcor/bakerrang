@@ -40,14 +40,17 @@ export const sanitizeNarration = (text) => collapse(replaceBracketed(text, (item
 export const stripTags = (text) => collapse(replaceBracketed(text, () => ' '))
   .replace(/ (?=[.,!?;:…])/g, '')
 
-// Saved narration when there is one; older stories fall back to the displayed
-// text, cleaned the same way the web app's cleanStoryText does it.
+// A page's text as shown to a reader, cleaned the same way the web app's
+// cleanStoryText does it.
+export const displayText = (reply) => stripTags(String(reply || '')
+  .replace(/^\s*#{1,6}\s+/, '')
+  .replace(/\*\*|__|\*|_/g, ''))
+
+// Saved narration when there is one; older stories fall back to the displayed text.
 export const speakableText = (page) => {
   const text = page?.narration
     ? sanitizeNarration(page.narration)
-    : stripTags(String(page?.reply || '')
-      .replace(/^\s*#{1,6}\s+/, '')
-      .replace(/\*\*|__|\*|_/g, ''))
+    : displayText(page?.reply)
   // A story of tags alone has nothing to read.
   return stripTags(text) ? text.slice(0, NARRATION_MAX) : ''
 }

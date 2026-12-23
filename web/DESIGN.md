@@ -1412,6 +1412,18 @@ control radius. On phone the spread and the plate go to 0 radius because they ar
   shadow so that no text moves; it stays lit while paused. The Read aloud button becomes Starting…
   (press to cancel), then Pause, then Resume with a square Stop button beside it. Stop returns to Read
   aloud and its voice menu.
+- **Switch:** a squared 30x18px track (4px radius) with a 12px thumb (3px), never a pill: `line-strong` on Plane 2
+  when off, gold with an Ink-on-Gold thumb when on. It carries `role="switch"` and its label beside it. **Keep
+  reading** sits under the voices in the Read aloud popover with the hint "Turns the page and reads on."
+- **Share dialog:** the delete dialog's scrim, plane, focus and Escape behaviour, 480px, scrolling when short.
+  Not shared: what a visitor sees, then gold **Create link**. Shared: the read-only link with ghost **Copy** and
+  **Send…** (where the device can) and an announced confirmation; a hairline section with the **Read aloud** switch,
+  its consequence line and a voice picker; "Recording page 2 of 3…" with **Cancel**; and a quiet **Stop sharing**
+  that confirms inline with a danger button.
+- **Shared page:** the reader's spread and turn controls under one slim bar: "Made with Story Book" (quiet,
+  underlined, to `/`), the italic title, Read aloud (a plain Read aloud / Pause / Resume button, no voice menu) and
+  the Keep reading switch. No menu, switcher or avatar. Below 1000px the bar takes two rows: title and link, then
+  the controls. The last page ends with "The end" alone.
 
 ### Do's and Don'ts (Story Book)
 

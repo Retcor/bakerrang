@@ -16,6 +16,7 @@ import {
   renameStorybook,
   saveStorybook
 } from '../services/storybookService.js'
+import { createShare, recordSharedPage, setShareReadAloud, stopSharing } from '../services/storyShareService.js'
 
 const router = express.Router()
 
@@ -109,6 +110,49 @@ router.get('/narration/:token/timings', noStore, async (req, res) => {
     res.json(await getNarrationTimings(req.user.id, playIdFor(req.params.token)))
   } catch (error) {
     sendError(res, error, 'Narration failed')
+  }
+})
+
+router.post('/:id/share', noStore, async (req, res) => {
+  try {
+    res.json(await createShare(req.user.id, req.params.id))
+  } catch (error) {
+    sendError(res, error, 'Failed to share storybook')
+  }
+})
+
+router.post('/:id/share/recordings', noStore, speechLimiter, async (req, res) => {
+  const { voiceId, page } = req.body || {}
+  const invalid = (field) => res.status(400).json({ error: 'Invalid recording request', field })
+  if (!validVoiceId(voiceId)) return invalid('voiceId')
+  if (!Number.isInteger(page) || page < 1) return invalid('page')
+
+  // Listen before any await: an owner who leaves must stop generation.
+  const controller = new AbortController()
+  res.on('close', () => { if (!res.writableFinished) controller.abort() })
+
+  try {
+    res.json(await recordSharedPage(req.user.id, req.params.id, { page, voiceId, signal: controller.signal }))
+  } catch (error) {
+    if (controller.signal.aborted) return
+    sendError(res, error, 'Recording failed')
+  }
+})
+
+router.patch('/:id/share', noStore, async (req, res) => {
+  try {
+    res.json(await setShareReadAloud(req.user.id, req.params.id, req.body))
+  } catch (error) {
+    sendError(res, error, 'Failed to update sharing')
+  }
+})
+
+router.delete('/:id/share', noStore, async (req, res) => {
+  try {
+    await stopSharing(req.user.id, req.params.id)
+    res.json({ success: true })
+  } catch (error) {
+    sendError(res, error, 'Failed to stop sharing')
   }
 })
 

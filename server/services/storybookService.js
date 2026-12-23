@@ -2,6 +2,7 @@ import { db } from '../client/firestoreClient.js'
 import { isImageStyle } from '../domain/imageStyles.js'
 import { NARRATION_MAX, sanitizeNarration, stripTags } from '../domain/narration.js'
 import { SCENE_MAX, isCharacterList } from '../domain/story.js'
+import { deleteStoryRecordings, shareFields } from './storyRecordingService.js'
 
 const STORIES = 'storybooks'
 const STORY_ID = /^[A-Za-z0-9-]{1,64}$/
@@ -91,7 +92,8 @@ export const storySummary = (value = {}, fallbackId = '') => {
     createdAt: typeof value.createdAt === 'string' ? value.createdAt : '',
     pageCount: pages.length,
     excerpt: capExcerpt(sentence),
-    thumbnail: typeof value.thumbnail === 'string' && value.thumbnail ? value.thumbnail : null
+    thumbnail: typeof value.thumbnail === 'string' && value.thumbnail ? value.thumbnail : null,
+    ...(value.shareId ? { shared: true } : {})
   }
 }
 
@@ -125,7 +127,8 @@ export const saveStorybook = async (userId, input) => {
       if (snapshot.exists && snapshot.data()?.userId !== userId) {
         throw httpError(404, 'Story not found')
       }
-      transaction.set(ref, { ...story, userId })
+      // Sharing is changed only through its own routes, never by a save.
+      transaction.set(ref, { ...story, ...shareFields(snapshot.data()), userId })
     })
   } catch (error) {
     if (error.status === 404) throw error
@@ -153,6 +156,9 @@ export const renameStorybook = async (userId, id, input) => {
 
 export const deleteStorybook = async (userId, id) => {
   const ref = firestore.collection(STORIES).doc(id)
+  ownedSnapshot(await ref.get(), userId)
+  // Recordings first: if this fails the story remains and can be deleted again.
+  await deleteStoryRecordings(firestore, userId, id)
   await firestore.runTransaction(async (transaction) => {
     ownedSnapshot(await transaction.get(ref), userId)
     transaction.delete(ref)

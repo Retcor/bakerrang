@@ -4,6 +4,7 @@ export const sanitizeLogUrl = (raw) => {
   const path = (queryIndex === -1 ? value : value.slice(0, queryIndex))
     .replace(/^(\/text\/to\/speech\/v1\/speech\/)[^/?#]+/, '$1:token')
     .replace(/^(\/storybook\/narration\/)[^/?#]+/i, '$1:token')
+    .replace(/^(\/shared\/)[^/?#]+/i, '$1:shareId')
     .slice(0, 200)
 
   if (queryIndex === -1) return path

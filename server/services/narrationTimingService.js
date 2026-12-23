@@ -21,7 +21,7 @@ export const getNarrationTimings = async (userId, playId) => {
   return { words: data.words, starts: data.starts, done: data.done }
 }
 
-const usable = (alignment) => {
+export const usableAlignment = (alignment) => {
   const characters = alignment?.characters
   const times = alignment?.character_start_times_seconds
   return Array.isArray(characters) && Array.isArray(times) && characters.length === times.length &&
@@ -74,7 +74,7 @@ export const createTimingRecorder = (userId, playId, { finishWaitMs = FINISH_WAI
     add (alignment) {
       if (aborted || broken || !alignment) return
       // After a gap the word boundaries can no longer be trusted.
-      if (!usable(alignment)) {
+      if (!usableAlignment(alignment)) {
         broken = true
         return
       }

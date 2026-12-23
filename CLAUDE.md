@@ -58,6 +58,11 @@ with the recipient as actor (always from the session). Recipients can read an en
 `/vault/shared/:ownerId/audit/item/:id`, filtered to the shared subtree with co-recipients redacted.
 ⚠️ The item/folder history queries need the two `audit` composite indexes in `firestore.indexes.json`.
 
+## Story Book share links (`server/routes/sharedStories.js`)
+`/shared` is **public on purpose** (no `isAuthenticated`). Keep it read-only: build responses field by field, never
+call an AI or speech provider from it, answer every bad link with the same 404, and never log a `shareId`. Share
+fields on a story change only through `/storybook/:id/share`. Detail: `docs/apps/PhaseC-StoryBook.md` §5.10.
+
 ## Backend security notes
 - Session: `SESSION_SECRET`, Firestore session store, cookie `secure:'auto'`, `httpOnly`,
   `sameSite:'lax'`. helmet, express-rate-limit, and double-submit CSRF (`csrf-csrf`; enforced on

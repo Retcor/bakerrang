@@ -392,6 +392,52 @@ sit centred.
 **Deploy order:** either. The older API ignores the new request fields and returns no title or scenes, which
 the app falls back from (title from the idea, picture from the page text); the newer API still serves the older app.
 
+### 5.10 Keep reading and share links (2026-12-23)
+
+**Keep reading.** A switch in the Read aloud menu, off by default and remembered per device
+(`sb.keepReading`). When a page's audio ends the reader turns the page and reads on in the same voice, using the
+same audio element (iPhone and Safari only let an element a tap started play again). It stops after the last page,
+on an error, or when the person turns a page or stops. While reading with it on, the app holds a screen wake lock
+where the browser has one.
+
+**Share data.** Optional fields on `storybooks/{id}`: `shareId` (24 random bytes, 32 base64url characters),
+`shareReadAloud`, `shareVoiceId`. A save keeps them and never reads them from the request. Summaries carry
+`shared: true` only for shared stories. Recordings are `story_recordings/{storyId}_{page}`:
+`{userId, storyId, page, voiceId, textHash, audio, words, starts, createdAt}`. MP3 is 64 kbps up to 1,200
+characters of narration and 32 kbps beyond; audio over 900 KB is refused (Firestore documents stop at 1 MiB).
+
+**Owner routes** (signed in, `no-store`; another user's story is 404).
+
+| Route | Behaviour |
+|---|---|
+| `POST /storybook/:id/share` | Creates the link if there is none; returns `{shareId, readAloud, voiceId}`. |
+| `POST /storybook/:id/share/recordings` `{page, voiceId}` | Records one page (rate limited with speech). `{recorded: false}` when a current recording exists or the page has nothing to say. 409 not shared, 413 too long, 502 provider failure. Leaving aborts generation; partial audio is never saved. |
+| `PATCH /storybook/:id/share` `{readAloud, voiceId?}` | Turning on needs a current recording (same voice and text) of every speakable page, else 409. |
+| `DELETE /storybook/:id/share` | Removes the share fields. The link is dead at once. |
+
+**Public routes** (`/shared`, no sign-in, `no-store`, `X-Robots-Tag: noindex`, 300 requests per IP per 15 minutes).
+
+| Route | Returns |
+|---|---|
+| `GET /shared/:shareId` | `{title, createdAt, readAloud, pages: [{text, image}]}` and nothing else. |
+| `GET /shared/:shareId/pages/:page/audio` | `audio/mpeg`, with single byte ranges. |
+| `GET /shared/:shareId/pages/:page/timings` | `{words, starts, done: true}` |
+
+**Privacy rules.**
+- A visitor sees the title, date, words and pictures, and hears the recordings while read aloud is on. Never the
+  owner, story id, idea, voice name or id, style, characters, scenes or narration directions.
+- No public route can cause an AI or speech-provider call.
+- Malformed, unknown, turned-off and unavailable links answer with the same 404.
+- The link is redacted from the API's access log. Hosting request logs record full URLs and are not covered by this.
+- Audio is served only while read aloud is on, the voice still exists, and the recording matches the voice and the
+  current text.
+- Stopping sharing keeps the recordings, unreachable, so sharing again records nothing. Sharing again makes a new link.
+- Deleting a story deletes its recordings. Deleting a voice turns read aloud off and deletes that voice's recordings
+  before the voice record goes; if that cleanup fails the deletion reports failure and can be retried.
+
+**App.** **Share** is in the story menu (library and reader). The link is `/shared/:shareId[/:page]`, outside the
+sign-in gate, and looks the same signed in or out. **Deploy order:** API first, then the app.
+
 ---
 
 ## 6. Target app architecture — `web/apps/storybook`
@@ -425,6 +471,7 @@ web/apps/storybook/
 |---|---|---|
 | `/` | anon → **Welcome**; authed → **Library** | Contents page. |
 | `/new` | authed | Compose + generation (always starts empty). |
+| `/shared/:shareId` and `/shared/:shareId/:page` | none | Shared story, read only (§5.10). |
 | `/story/:id` and `/story/:id/:page` | authed | Reader; page 1-based, default 1; out-of-range → clamp + `replace`. Unknown/foreign id → Not found. |
 | `*` | any | Not found (links to `/`). |
 
