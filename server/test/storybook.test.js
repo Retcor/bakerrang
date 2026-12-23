@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import express from 'express'
 import storybookRouter from '../routes/storybook.js'
 import { isAuthenticated } from '../routes/auth.js'
-import { _setDb } from '../services/storybookService.js'
+import { _setDb, storySummary } from '../services/storybookService.js'
 import { FakeDb } from './helpers/fakeDb.js'
 
 let firestore
@@ -242,4 +242,12 @@ test('legacy full-list response remains unchanged when view is absent or unknown
   firestore.seed('storybooks/story-a', stored)
   assert.deepEqual(await (await request('/storybook', { userId: 'A' })).json(), [stored])
   assert.deepEqual(await (await request('/storybook?view=anything-else', { userId: 'A' })).json(), [stored])
+})
+
+test('an excerpt is the first sentence and does not stop at a title or an initial', () => {
+  const excerpt = (reply) => storySummary({ pages: [{ reply }] }).excerpt
+  assert.equal(excerpt('On a sunny morning, Mr. Bell filled a tub. It fizzed.'), 'On a sunny morning, Mr. Bell filled a tub.')
+  assert.equal(excerpt('Mr. and Mrs. Fox met Dr. J. Hare! They danced.'), 'Mr. and Mrs. Fox met Dr. J. Hare!')
+  assert.equal(excerpt('She found a lamp. It glowed.'), 'She found a lamp.')
+  assert.equal(excerpt('“Hello, Mr. Owl.” He blinked.'), '“Hello, Mr. Owl.”')
 })

@@ -79,10 +79,13 @@ const capExcerpt = (value) => {
   return `${(boundary > 0 ? slice.slice(0, boundary) : slice).trim()}…`
 }
 
+// The period in "Mr. Bell" or "J. Bell" does not end a sentence.
+const FIRST_SENTENCE = /^.*?(?:[!?]|(?<!\b(?:Mr|Mrs|Ms|Mx|Dr|Prof|Capt|Sgt|St|Mt|[A-Z]))\.)(?:["'”’)}\]]+)?(?=\s|$)/
+
 export const storySummary = (value = {}, fallbackId = '') => {
   const pages = Array.isArray(value.pages) ? value.pages : []
   const first = typeof pages[0]?.reply === 'string' ? cleanFormatting(pages[0].reply) : ''
-  const sentence = first.match(/^.*?[.!?](?:["'”’)}\]]+)?(?=\s|$)/)?.[0] || first
+  const sentence = first.match(FIRST_SENTENCE)?.[0] || first
   const title = typeof value.title === 'string' && value.title.trim()
     ? value.title.trim()
     : 'Untitled story'
