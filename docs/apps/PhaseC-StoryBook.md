@@ -6,6 +6,8 @@
 > live Milestone-1 foundation ([Launcher runbook](Launcher-Milestone1-Runbook.md)). Nothing here reopens a
 > Milestone-1 decision; where Phase C needs an addition to a shared mechanism it is called out explicitly.
 >
+> Where §5.2–§5.4 and §5.7 describe titles, picture prompts, picture sizes or compression, **§5.9 supersedes them**.
+>
 > Design artifacts (consumer Impeccable world, `web/`):
 > - Surface brief + direction contract: [`web/.impeccable/surfaces/storybook.md`](../../web/.impeccable/surfaces/storybook.md)
 > - Interactive comp: [`web/.impeccable/mocks/storybook-comp.html`](../../web/.impeccable/mocks/storybook-comp.html)
@@ -108,11 +110,11 @@ page images, thumbnail). Voices (`voices/{id}`) are Account-owned; Story Book on
 
 **Public/shared.** Nothing. Stories are private to their owner. (Sharing is not a Phase C capability.)
 
-**AI-dependent.** Story text (OpenAI chat), illustrations (OpenAI DALL·E 3), narration (ElevenLabs).
+**AI-dependent.** Story text (OpenAI chat), illustrations (OpenAI image model), narration (ElevenLabs).
 Library, reading, rename and delete work without AI services.
 
 **Limits that exist.** Story length is set by the server prompt ("3 paragraph story"); pages = non-empty
-lines; one square image per page; whole story must fit one Firestore document (1 MiB); narration only with
+lines; one image per page (portrait; square in older stories); whole story must fit one Firestore document (1 MiB); narration only with
 the user's own cloned voices. No quotas, pricing, or usage caps exist — none are invented here.
 
 ---
@@ -200,7 +202,7 @@ FakeDb harness.
 | **C3 Summary list** | `GET /storybook?view=summary` → exact contract in **§5.7** (id, title, createdAt, pageCount, excerpt, the existing stored `thumbnail`; no page images). Any other `view` value, or none → the existing full response. | Library payload (D6) without schema change. | Default `GET /storybook` (no `view`) unchanged. |
 | **C4 Rename** | `PATCH /storybook/:id` body `{title}` (trimmed 1..120) → owner-checked merge of `title` only → 200 updated summary; 404 if not owner/missing; 400 on invalid. | Rename from the library without downloading pages; avoids re-sending the whole doc. | Legacy keeps re-POSTing (still valid under C1). |
 
-No changes to `/chat/gpt/*` or `/text/to/speech/*` in Phase C itself (page narration, §5.5, came later). No new collections, indexes, or Cloud Storage.
+No changes to `/chat/gpt/*` or `/text/to/speech/*` in Phase C itself (page narration, §5.5, and picture styles, §5.9, came later). No new collections, indexes, or Cloud Storage.
 `where('userId','==',…)` stays a single-field auto-index; sorting stays client-side (newest first by `createdAt`).
 
 ### 5.3 Client data layer (Story Book app)
@@ -239,7 +241,8 @@ State machine: `idle → writing → drawing{total, done[]} → saving → saved
 ### 5.5 Narration (`useNarration`)
 One streamed audio per page (this replaced the legacy ~220-character chunks, which paused between requests).
 
-- **Writing:** `POST /chat/gpt/story` with `format: 'narrated'` returns `{pages:[{reply, narration}]}` (gpt-4.1,
+- **Writing:** `POST /chat/gpt/story` with `format: 'narrated'` returns
+  `{title, characters:[{name, look}], pages:[{reply, narration, scene}]}` (`gpt-6-luna`, `reasoning_effort: 'low'`,
   strict JSON schema). `narration` carries ElevenLabs audio tags from the allowlist in
   `server/domain/narration.js`; `reply` is the same text without them and is all that is ever displayed.
   Without `format`, the route still returns plain text for cached copies of the older app.
@@ -352,6 +355,39 @@ through `encodeURIComponent` (D2); page 1's picture prompt uses `''` for the pre
 `"undefined"` (D3); narration stops and releases the `<audio>` source on page change, story change, route
 change and unmount (D5). Each has a unit test (`writeStory`/`drawPage` URL building with `&`, `#`, `?`,
 non-ASCII; page-1 prompt; `useNarration` stop on page/story change).
+
+### 5.9 Picture styles, generated titles and current models (2026-12-22)
+
+**Models** (`server/domain/models.js`). Every chat call uses `gpt-6-luna`: story writing with
+`reasoning_effort: 'low'`; translation with `'none'`, `temperature 0.2`, `max_completion_tokens 4096`
+(the model rejects `max_tokens`); the chatbot and the plain `prompt()` helper (including the legacy
+no-`format` story) with `'none'`. Pictures use `gpt-image-2.6-flare`, `quality: 'low'`, JPEG at
+compression 90. Embeddings stay on `text-embedding-3-small`.
+
+**Story reply.** `title` is a short generated book title, sanitised to at most 80 characters and `''` when
+unusable (the app then derives it from the idea). `characters` (at most 4, `name` ≤ 80, `look` ≤ 400) and each
+page's `scene` (≤ 600) keep the pictures consistent. None of the three can fail a story; only unusable pages do.
+
+**Styles.** Twelve ids in `server/domain/imageStyles.js` (drawing instructions) and
+`web/apps/storybook/src/imageStyles.js` (labels and sample art); a test keeps the ids equal. The compose page
+adds a "Picture style" radio group with **Surprise me** as the first-time default, which picks a real style
+when writing starts. The choice is remembered per device (`sb.style`).
+
+**Picture request.** `POST /chat/gpt/image` `{prompt, style, characters}` treats `prompt` as the scene and
+draws a 1024×1376 portrait with one image call (no chat call). Invalid `style` or `characters` → 400.
+`{prompt}` alone keeps the older two-step flow and a 1024×1024 picture for cached clients. A provider
+failure is still an empty 200 response, and content is never logged.
+
+**Saving.** Stories may carry `style`, `characters` and `pages[].scene`, validated to the same limits and
+omitted when not sent; the summary view is unchanged. Page pictures are saved 560 px wide at q0.82
+(thumbnail 200 px). If the serialised story exceeds about 900 KB, they are re-processed at 400 px so it
+fits Firestore's 1 MiB document limit.
+
+**Reading.** The plate always shows the whole picture: portrait pictures fill the page, older square ones
+sit centred.
+
+**Deploy order:** either. The older API ignores the new request fields and returns no title or scenes, which
+the app falls back from (title from the idea, picture from the page text); the newer API still serves the older app.
 
 ---
 
@@ -577,7 +613,7 @@ The legacy `/storybook` route is removed only at the approved Phase F/G retireme
 - **R1 IDOR (D1)** — must ship with Phase C (server C1) regardless of client timing; it is live today.
 - **R2 Document size** — unchanged from legacy (same compression); an oversize save maps to 413 and a retryable save failure.
 - **R3 Title quality** — auto-titles are the idea text; comp sample titles depict stories the user renamed.
-  (A generated title would need a new server prompt — not proposed.)
+  (Superseded: titles are now generated, §5.9.)
 - **R4 Generation abandonment** — leaving mid-generation spends API cost with no result; mitigated by the
   leave-guard, not prevented.
 - **R5 Unmetered generation** (pre-existing) — recommend a separate hardening step (per-user limiter on

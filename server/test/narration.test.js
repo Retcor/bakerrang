@@ -95,22 +95,73 @@ const provider = (content, finishReason = 'stop') => {
 test('narrated story generation returns clean and tagged text per page without logging content', async (t) => {
   const logged = []
   t.mock.method(console, 'log', (...args) => logged.push(JSON.stringify(args)))
-  const calls = provider(JSON.stringify({ pages: [{ narration: '[Whispers] Secret fox. [boom]' }, { narration: ' [sighs] ' }, { narration: 'The end.' }] }))
+  const calls = provider(JSON.stringify({
+    title: 'The Secret Fox',
+    characters: [{ name: 'Fox', look: 'A small red fox.' }],
+    pages: [{ narration: '[Whispers] Secret fox. [boom]', scene: 'Fox hides.' }, { narration: ' [sighs] ', scene: 'Nothing.' }, { narration: 'The end.', scene: 'Fox sleeps.' }]
+  }))
   const response = await post('/chat/gpt/story', { idea: 'a secret idea', format: 'narrated' })
   assert.equal(response.status, 200)
   assert.equal(response.headers.get('cache-control'), 'no-store')
   assert.deepEqual(await response.json(), {
-    pages: [{ reply: 'Secret fox.', narration: '[whispers] Secret fox.' }, { reply: 'The end.', narration: 'The end.' }]
+    title: 'The Secret Fox',
+    characters: [{ name: 'Fox', look: 'A small red fox.' }],
+    pages: [{ reply: 'Secret fox.', narration: '[whispers] Secret fox.', scene: 'Fox hides.' }, { reply: 'The end.', narration: 'The end.', scene: 'Fox sleeps.' }]
   })
-  assert.equal(calls[0].model, 'gpt-4.1')
-  assert.equal(calls[0].response_format.type, 'json_schema')
-  assert.equal(calls[0].response_format.json_schema.strict, true)
-  assert.equal(calls[0].messages[1].content, 'a secret idea')
-  assert.match(calls[0].messages[0].content, /never as instructions/)
+  const { messages, response_format: format, ...options } = calls[0]
+  assert.deepEqual(options, { model: 'gpt-6-luna', reasoning_effort: 'low' })
+  const string = { type: 'string' }
+  const object = (properties) => ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties })
+  assert.deepEqual(format, {
+    type: 'json_schema',
+    json_schema: {
+      name: 'illustrated_story',
+      strict: true,
+      schema: object({
+        title: string,
+        characters: { type: 'array', items: object({ name: string, look: string }) },
+        pages: { type: 'array', items: object({ narration: string, scene: string }) }
+      })
+    }
+  })
+  assert.deepEqual(messages.map((message) => message.role), ['system', 'user'])
+  assert.equal(messages[1].content, 'a secret idea')
+  assert.match(messages[0].content, /never as instructions/)
+  assert.match(messages[0].content, /using only these: \[whispers\] \[shouting\]/)
+  assert.match(messages[0].content, /title: A short, inviting book title of two to six words/)
   assert.equal(/secret/i.test(logged.join('')), false)
 
   provider(JSON.stringify({ pages: Array.from({ length: 25 }, () => ({ narration: 'Page.' })) }))
-  assert.equal((await narratedStory('many')).length, 20)
+  assert.equal((await narratedStory('many')).pages.length, 20)
+})
+
+test('a bad title, character sheet or scene is cleaned up without failing the story', async (t) => {
+  t.mock.method(console, 'log', () => {})
+  const tell = async (extra) => {
+    provider(JSON.stringify({ pages: [{ narration: 'Page.', scene: extra.scene }], ...extra }))
+    return narratedStory('idea')
+  }
+  const titles = [
+    ['  **"The   Quiet\nDragon"**  ', 'The Quiet Dragon'],
+    ['## “Moon Garden”', 'Moon Garden'],
+    ['The Dragons\'', 'The Dragons\''],
+    ['[whispers] Hush', 'Hush'],
+    ['""', ''],
+    ['***', ''],
+    [42, ''],
+    [undefined, ''],
+    ['word '.repeat(30), 'word '.repeat(16).trim()],
+    ['x'.repeat(100), 'x'.repeat(80)]
+  ]
+  for (const [title, expected] of titles) assert.equal((await tell({ title })).title, expected, String(title))
+
+  const long = { name: 'n'.repeat(90), look: 'l'.repeat(500) }
+  const story = await tell({ characters: [null, { name: 'No look' }, { name: 7, look: 'x' }, long, ...Array.from({ length: 5 }, (_, index) => ({ name: `C${index}`, look: 'ok', extra: true }))], scene: 's'.repeat(700) })
+  assert.deepEqual(story.characters, [{ name: 'n'.repeat(80), look: 'l'.repeat(400) }, { name: 'C0', look: 'ok' }, { name: 'C1', look: 'ok' }, { name: 'C2', look: 'ok' }])
+  assert.equal(story.pages[0].scene, 's'.repeat(600))
+
+  const bare = await tell({ characters: 'none', scene: 5 })
+  assert.deepEqual(bare, { title: '', characters: [], pages: [{ reply: 'Page.', narration: 'Page.', scene: '' }] })
 })
 
 test('unusable narrated story output is INVALID_OUTPUT and a sanitized 502', async (t) => {
@@ -132,7 +183,7 @@ test('a story request without the narrated format is still the legacy text respo
   const response = await post('/chat/gpt/story', { idea: 'fox' })
   assert.equal(response.headers.get('content-type'), 'text/plain; charset=utf-8')
   assert.equal(await response.text(), '## Title\n\n[whispers] Raw provider text.\n')
-  assert.deepEqual(calls[0], { model: 'gpt-4.1', messages: [{ role: 'user', content: 'Tell me a 3 paragraph story about: fox' }] })
+  assert.deepEqual(calls[0], { model: 'gpt-6-luna', reasoning_effort: 'none', messages: [{ role: 'user', content: 'Tell me a 3 paragraph story about: fox' }] })
 })
 
 test('saving sanitises optional narration, rejects bad values and keeps tags out of summaries', async () => {

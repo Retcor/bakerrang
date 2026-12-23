@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -133,6 +133,78 @@ describe('authoring and reading', () => {
     storiesState.getStory.mockRejectedValue(error)
     renderRoute('/story/missing/1')
     expect(await screen.findByRole('heading', { name: /isn’t in your library/ })).not.toBeNull()
+  })
+})
+
+describe('picture style picker', () => {
+  const writeButton = () => screen.getByRole('button', { name: 'Write the story' })
+  const radio = (name) => screen.getByRole('radio', { name })
+
+  it('offers thirteen named choices and defaults to Surprise me', () => {
+    renderRoute('/new')
+    expect(screen.getByRole('group', { name: /Picture style/ })).not.toBeNull()
+    expect(screen.getAllByRole('radio')).toHaveLength(13)
+    expect(radio('Surprise me').checked).toBe(true)
+    expect(screen.getByText(/Each page gets its own picture/)).not.toBeNull()
+  })
+
+  it('shows the chosen style, sends it and remembers it', async () => {
+    const first = renderRoute('/new')
+    await userEvent.click(radio('Comic book'))
+    expect(document.querySelector('.sb-styles legend span').textContent).toBe('Comic book')
+    expect(document.querySelector('.sb-sample figcaption').textContent).toBe('Comic book')
+    expect(document.querySelector('.sb-sample img').getAttribute('src')).toContain('comic.webp')
+    await userEvent.type(screen.getByLabelText('Story idea'), 'A fox')
+    await userEvent.click(writeButton())
+    expect(generationState.start).toHaveBeenCalledWith('A fox', 'comic')
+
+    first.unmount()
+    renderRoute('/new')
+    expect(radio('Comic book').checked).toBe(true)
+  })
+
+  // Arrow keys are the browser's own behaviour for native radios sharing a name,
+  // which jsdom does not implement.
+  it('is one native radio group, usable from the keyboard', async () => {
+    renderRoute('/new')
+    expect(screen.getAllByRole('radio').every((input) => input.type === 'radio' && input.name === 'sb-style')).toBe(true)
+    radio('Colored pencil').focus()
+    await userEvent.keyboard(' ')
+    expect(radio('Colored pencil').checked).toBe(true)
+    expect(localStorage.getItem('sb.style')).toBe('colored-pencil')
+  })
+
+  it('picks a real style for Surprise me and keeps the choice on Surprise me', async () => {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    renderRoute('/new')
+    await userEvent.type(screen.getByLabelText('Story idea'), 'A fox')
+    await userEvent.click(writeButton())
+    expect(generationState.start).toHaveBeenCalledWith('A fox', 'comic')
+    expect(radio('Surprise me').checked).toBe(true)
+    random.mockRestore()
+  })
+
+  it('names the style while drawing and keeps it when retrying a failed write', async () => {
+    generationState.state = { phase: 'drawing', idea: 'A fox', style: 'clay', total: 3, done: [true, false, false], pages: [] }
+    const first = renderRoute('/new')
+    expect(screen.getByText('1 of 3 ready. Pages are drawn at the same time. Style: Claymation.')).not.toBeNull()
+    first.unmount()
+
+    generationState.state = { phase: 'writeFailed', idea: 'A fox', style: 'clay', total: 0, done: [], pages: [] }
+    renderRoute('/new')
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(generationState.start).toHaveBeenCalledWith('A fox', 'clay')
+  })
+})
+
+describe('reader plate', () => {
+  it('takes the shape of the picture it holds', async () => {
+    renderRoute('/story/story-1/2')
+    await screen.findByText('The end.')
+    const picture = document.querySelector('.sb-plate img')
+    Object.defineProperties(picture, { naturalWidth: { value: 560 }, naturalHeight: { value: 753 } })
+    fireEvent.load(picture)
+    expect(Number(picture.style.getPropertyValue('--sb-ratio'))).toBeCloseTo(560 / 753)
   })
 })
 

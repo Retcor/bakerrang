@@ -1,8 +1,14 @@
 import { FieldValue } from '@google-cloud/firestore'
 import { OpenAI } from 'openai'
 import { db } from '../client/firestoreClient.js'
+import { CHAT_MODEL, EMBEDDING_MODEL } from '../domain/models.js'
 
-const openai = new OpenAI({ apiKey: process.env.CHAT_GPT_API_KEY })
+const defaultOpenAI = new OpenAI({ apiKey: process.env.CHAT_GPT_API_KEY })
+let openai = defaultOpenAI
+let firestore = db
+
+export const _setOpenAI = client => { openai = client || defaultOpenAI }
+export const _setDb = nextDb => { firestore = nextDb || db }
 const COLLECTION = 'resume_chunks'
 
 const SYSTEM_PROMPT = `You are an AI assistant representing Dan Baker on his professional portfolio website.
@@ -14,7 +20,7 @@ for their team.`
 
 export const embedText = async (text) => {
   const res = await openai.embeddings.create({
-    model: 'text-embedding-3-small',
+    model: EMBEDDING_MODEL,
     input: text
   })
   return res.data[0].embedding
@@ -22,7 +28,7 @@ export const embedText = async (text) => {
 
 export const storeChunk = async (id, content, metadata) => {
   const embedding = await embedText(content)
-  await db.collection(COLLECTION).doc(id).set({
+  await firestore.collection(COLLECTION).doc(id).set({
     content,
     embedding: FieldValue.vector(embedding),
     metadata,
@@ -32,7 +38,7 @@ export const storeChunk = async (id, content, metadata) => {
 
 export const searchChunks = async (question, limit = 5) => {
   const queryEmbedding = await embedText(question)
-  const vectorQuery = db.collection(COLLECTION).findNearest(
+  const vectorQuery = firestore.collection(COLLECTION).findNearest(
     'embedding',
     FieldValue.vector(queryEmbedding),
     { limit, distanceMeasure: 'COSINE' }
@@ -57,7 +63,8 @@ ${context}`
   ]
 
   const res = await openai.chat.completions.create({
-    model: 'gpt-4o-mini',
+    model: CHAT_MODEL,
+    reasoning_effort: 'none',
     messages
   })
 

@@ -10,6 +10,7 @@ import { useStoryGeneration } from './state/useStoryGeneration.js'
 import { useNarration } from './state/useNarration.js'
 import { getReadingPosition, setReadingPosition } from './state/readingPosition.js'
 import { cleanStoryText } from './text.js'
+import { IMAGE_STYLES, SURPRISE, findStyle, readStyleChoice, resolveStyle, saveStyleChoice } from './imageStyles.js'
 import { NarratedText } from './NarratedText.jsx'
 
 const destinations = resolveDestinations(import.meta.env)
@@ -194,6 +195,8 @@ const Library = () => {
 
 const GenerationSteps = ({ state }) => {
   const drawingDone = state.done.filter(Boolean).length
+  const styleLabel = findStyle(state.style)?.label
+  const styleNote = styleLabel ? ` Style: ${styleLabel}.` : ''
   const stage = (name) => {
     if (name === 'writing') return state.phase === 'writing' ? 'now' : ['drawing', 'saving', 'saved', 'saveFailed'].includes(state.phase) ? 'done' : state.phase === 'writeFailed' ? 'error' : 'wait'
     if (name === 'drawing') return state.phase === 'drawing' ? 'now' : ['saving', 'saved', 'saveFailed'].includes(state.phase) ? 'done' : 'wait'
@@ -201,16 +204,34 @@ const GenerationSteps = ({ state }) => {
   }
   const rows = [
     ['writing', 'Writing the story', state.phase === 'writing' ? 'Usually under half a minute.' : state.total ? `Written — ${state.total} pages.` : ''],
-    ['drawing', 'Drawing the pictures', state.phase === 'drawing' ? `${drawingDone} of ${state.total} ready. Pages are drawn at the same time.` : state.total ? `Finished ${state.total} pages.` : 'One per page.'],
+    ['drawing', 'Drawing the pictures', `${state.phase === 'drawing' ? `${drawingDone} of ${state.total} ready. Pages are drawn at the same time.` : state.total ? `Finished ${state.total} pages.` : 'One per page.'}${styleNote}`],
     ['saving', 'Saving to your library', state.phase === 'saveFailed' ? 'Saving failed.' : '']
   ]
   return <ol className='sb-steps' aria-live='polite'>{rows.map(([key, title, detail]) => <li key={key} className={`is-${stage(key)}`}><span className='sb-step-icon'>{stage(key) === 'now' ? <i className='sb-spinner' /> : stage(key) === 'done' ? <Icon name='check' /> : stage(key) === 'error' ? '!' : '·'}</span><span><b>{title}</b>{detail && <small>{detail}</small>}</span></li>)}</ol>
 }
 
+const SurpriseIcon = () => <svg className='sb-icon' viewBox='0 0 24 24' aria-hidden='true'><rect x='4' y='4' width='16' height='16' rx='3' /><path d='M8.5 8.5h.01M15.5 8.5h.01M12 12h.01M8.5 15.5h.01M15.5 15.5h.01' strokeWidth='2.6' /></svg>
+
+const StylePicker = ({ value, onChange }) => (
+  <fieldset className='sb-styles'>
+    <legend>Picture style <span aria-hidden='true'>{findStyle(value)?.label || 'Surprise me'}</span></legend>
+    <div className='sb-styles__grid'>
+      {[...IMAGE_STYLES, { id: SURPRISE, label: 'Surprise me' }].map(({ id, label, thumb }) => (
+        <label className='sb-style' key={id} title={label}>
+          <input type='radio' name='sb-style' value={id} checked={value === id} onChange={() => onChange(id)} />
+          <span className='sb-style__tile'>{thumb ? <img src={thumb} alt='' width='128' height='128' /> : <SurpriseIcon />}</span>
+          <span className='sb-sr'>{label}</span>
+        </label>
+      ))}
+    </div>
+  </fieldset>
+)
+
 const Compose = () => {
   const navigate = useNavigate()
   const { api, seedStory } = useStories()
   const [idea, setIdea] = useState('')
+  const [styleChoice, setStyleChoice] = useState(readStyleChoice)
   const [online, setOnline] = useState(() => navigator.onLine)
   useEffect(() => {
     const update = () => setOnline(navigator.onLine)
@@ -228,7 +249,9 @@ const Compose = () => {
   }, [navigate, seedStory])
   const generation = useStoryGeneration({ api, onSaved })
   const active = generation.state.phase !== 'idle'
-  const submit = (event) => { event?.preventDefault(); if (idea.trim() && !active) generation.start(idea) }
+  const chooseStyle = (choice) => { setStyleChoice(choice); saveStyleChoice(choice) }
+  const submit = (event) => { event?.preventDefault(); if (idea.trim() && !active) generation.start(idea, resolveStyle(styleChoice)) }
+  const chosen = findStyle(styleChoice)
   const handleKeyDown = (event) => { if (event.key === 'Enter' && !event.shiftKey) submit(event) }
   const state = generation.state
 
@@ -236,12 +259,14 @@ const Compose = () => {
     <div className='sb-page sb-page--paper'><AppBar /><main className='sb-stage sb-stage--single'><div className='sb-spread sb-compose'>
       <section className={`sb-pageleaf sb-pageleaf--verso ${active ? 'show-mobile' : ''}`}><div className='sb-running'>New story</div>{active
         ? <div className='sb-slots'><div className='sb-slots__row' style={{ '--slot-count': state.total || 3 }}>{Array.from({ length: state.total || 3 }, (_, index) => <div className={`sb-slot ${state.done[index] ? 'is-done' : ''}`} key={index}>{state.done[index] ? <Icon name='check' /> : state.phase === 'drawing' ? <span><i className='sb-dot' />Drawing</span> : null}<em>{state.total ? index + 1 : ''}</em></div>)}</div><p>{state.phase === 'writing' ? 'Pages appear once the story is written.' : 'Pictures land here as each one is finished.'}</p></div>
-        : <div className='sb-compose-idle'><ProductEmblem id='storybook' /><p>Each page gets its own picture. They’ll appear here as they’re drawn.</p></div>}<div className='sb-folio' />
+        : chosen
+          ? <figure className='sb-sample'><img src={chosen.sample} alt='' /><figcaption>{chosen.label}</figcaption></figure>
+          : <div className='sb-compose-idle'><ProductEmblem id='storybook' /><p>Each page gets its own picture. They’ll appear here as they’re drawn.</p></div>}<div className='sb-folio' />
       </section>
       <div className='sb-gutter' />
       <section className='sb-pageleaf sb-pageleaf--recto'><div className='sb-running' /><div className='sb-storytext sb-compose-text'>{!active
-        ? <><h1>What’s the story about?</h1>{!online && <div className='sb-generation-error' role='status'><b>You’re offline.</b><span>Reconnect before writing a story. Story Book doesn’t store private stories offline.</span></div>}<form onSubmit={submit}><label className='sb-sr' htmlFor='story-idea'>Story idea</label><textarea id='story-idea' rows='3' maxLength='300' value={idea} onChange={(event) => setIdea(event.target.value)} onKeyDown={handleKeyDown} placeholder='A lighthouse that forgets how to shine the night before a storm…' /><div className='sb-counter'><span>Enter to write · Shift+Enter for a new line</span><span>{idea.length} / 300</span></div><p className='sb-help'>You’ll get a short story, a few pages long, with a picture for each page. It’s saved to your library as soon as it’s ready.</p><div className='sb-compose-actions'><Button variant='gold' disabled={!idea.trim() || !online} type='submit'>Write the story</Button><Link className='sb-quiet' to='/'>Cancel</Link></div></form></>
-        : <><p className='sb-idea'>“{state.idea}”</p><GenerationSteps state={state} />{state.phase === 'writeFailed' && <><div className='sb-generation-error'><b>Nothing was written, and nothing was saved.</b><span>Your idea is still here. It’s usually a brief hiccup — try again.</span></div><div className='sb-compose-actions'><Button variant='gold' onClick={() => generation.start(state.idea)}>Try again</Button><button className='sb-quiet' onClick={() => { generation.reset(); setIdea(state.idea) }}>Edit the idea</button></div></>}{state.phase === 'saveFailed' && <><div className='sb-generation-error'><b>Your story is written but not saved yet.</b><span>Leaving this page now would lose it.</span></div><div className='sb-compose-actions'><Button variant='gold' onClick={generation.retrySave}>Try saving again</Button></div></>}{['writing', 'drawing', 'saving'].includes(state.phase) && <p className='sb-help'>Stay on this page until it’s saved. It opens at page one when it’s ready.</p>}</>}
+        ? <><h1>What’s the story about?</h1>{!online && <div className='sb-generation-error' role='status'><b>You’re offline.</b><span>Reconnect before writing a story. Story Book doesn’t store private stories offline.</span></div>}<form onSubmit={submit}><label className='sb-sr' htmlFor='story-idea'>Story idea</label><textarea id='story-idea' rows='3' maxLength='300' value={idea} onChange={(event) => setIdea(event.target.value)} onKeyDown={handleKeyDown} placeholder='A lighthouse that forgets how to shine the night before a storm…' /><div className='sb-counter'><span>Enter to write · Shift+Enter for a new line</span><span>{idea.length} / 300</span></div><StylePicker value={styleChoice} onChange={chooseStyle} /><p className='sb-help'>You’ll get a short story, a few pages long, with a picture for each page. It’s saved to your library as soon as it’s ready.</p><div className='sb-compose-actions'><Button variant='gold' disabled={!idea.trim() || !online} type='submit'>Write the story</Button><Link className='sb-quiet' to='/'>Cancel</Link></div></form></>
+        : <><p className='sb-idea'>“{state.idea}”</p><GenerationSteps state={state} />{state.phase === 'writeFailed' && <><div className='sb-generation-error'><b>Nothing was written, and nothing was saved.</b><span>Your idea is still here. It’s usually a brief hiccup — try again.</span></div><div className='sb-compose-actions'><Button variant='gold' onClick={() => generation.start(state.idea, state.style)}>Try again</Button><button className='sb-quiet' onClick={() => { generation.reset(); setIdea(state.idea) }}>Edit the idea</button></div></>}{state.phase === 'saveFailed' && <><div className='sb-generation-error'><b>Your story is written but not saved yet.</b><span>Leaving this page now would lose it.</span></div><div className='sb-compose-actions'><Button variant='gold' onClick={generation.retrySave}>Try saving again</Button></div></>}{['writing', 'drawing', 'saving'].includes(state.phase) && <p className='sb-help'>Stay on this page until it’s saved. It opens at page one when it’s ready.</p>}</>}
                                                                                         </div>
       </section>
     </div>
@@ -250,9 +275,13 @@ const Compose = () => {
   )
 }
 
-const Plate = ({ page, number, title }) => page.image
-  ? <div className='sb-plate'><img src={`data:image/jpeg;base64,${page.image}`} alt='' /></div>
-  : <div className='sb-plate sb-plate--type'><strong>{number}</strong><em>{title}</em><span>No picture for this page — it couldn’t be drawn when the story was made.</span></div>
+const Plate = ({ page, number, title }) => {
+  // Lets the frame take the picture's own shape: portrait, or square in older stories.
+  const [ratio, setRatio] = useState(null)
+  return page.image
+    ? <div className='sb-plate'><img src={`data:image/jpeg;base64,${page.image}`} alt='' style={ratio ? { '--sb-ratio': ratio } : undefined} onLoad={({ currentTarget: { naturalWidth, naturalHeight } }) => { if (naturalHeight) setRatio(naturalWidth / naturalHeight) }} /></div>
+    : <div className='sb-plate sb-plate--type'><strong>{number}</strong><em>{title}</em><span>No picture for this page — it couldn’t be drawn when the story was made.</span></div>
+}
 
 export const ReadAloud = ({ narration }) => {
   const [open, setOpen] = useState(false)
@@ -365,7 +394,7 @@ const Reader = () => {
   return (
     <div className='sb-page sb-reader' onPointerDown={pointerDown} onPointerUp={pointerUp}><ReadingBar title={story.title} saved={location.state?.saved} renaming={renaming} story={story} onRename={() => setRenaming(true)} onCancelRename={() => setRenaming(false)} onSaveRename={saveRename} onDelete={() => setDeleting(true)} narration={narration} />
       <main className={`sb-reader-stage turning-${direction}`}><button className='sb-turn' disabled={page === 1} aria-label='Previous page' onClick={() => turn(page - 1)}><Icon name='left' /></button><div className='sb-book'><div className='sb-spread'>
-        <section className='sb-pageleaf sb-pageleaf--verso'><div className='sb-running'>{story.title}</div><Plate page={current} number={page} title={story.title} /><div className='sb-folio'>{page}</div></section><div className='sb-gutter' /><section className='sb-pageleaf sb-pageleaf--recto'><div className='sb-running'>{page > 1 ? story.title : ''}</div><div className='sb-storytext'>{page === 1 && <><h1>{story.title}</h1><p className='sb-byline'>{formatDate(story.createdAt, true)} · {total} pages</p></>}<NarratedText key={`${id}/${page}`} text={cleanStoryText(current.reply)} status={narration.status} timings={narration.timings} getTime={narration.getTime} />{page === total && <div className='sb-end'><em>The end.</em><Link className='br-button br-button--ghost br-button--small' to='/new'>Write another story</Link><Link className='br-button br-button--ghost br-button--small' to='/'>Back to stories</Link></div>}</div><div className='sb-folio'>{page} / {total}</div></section>
+        <section className='sb-pageleaf sb-pageleaf--verso'><div className='sb-running'>{story.title}</div><Plate key={`${id}/${page}`} page={current} number={page} title={story.title} /><div className='sb-folio'>{page}</div></section><div className='sb-gutter' /><section className='sb-pageleaf sb-pageleaf--recto'><div className='sb-running'>{page > 1 ? story.title : ''}</div><div className='sb-storytext'>{page === 1 && <><h1>{story.title}</h1><p className='sb-byline'>{formatDate(story.createdAt, true)} · {total} pages</p></>}<NarratedText key={`${id}/${page}`} text={cleanStoryText(current.reply)} status={narration.status} timings={narration.timings} getTime={narration.getTime} />{page === total && <div className='sb-end'><em>The end.</em><Link className='br-button br-button--ghost br-button--small' to='/new'>Write another story</Link><Link className='br-button br-button--ghost br-button--small' to='/'>Back to stories</Link></div>}</div><div className='sb-folio'>{page} / {total}</div></section>
                                                                                                                                                                                                                                  </div><nav className='sb-page-rule' aria-label='Pages'>{story.pages.map((item, index) => <button key={index} aria-current={index + 1 === page ? 'page' : undefined} aria-label={`Page ${index + 1}`} onClick={() => turn(index + 1)} />)}<span>Page {page} of {total}</span></nav>
                                                                                                                                                                                                         </div><button className='sb-turn' disabled={page === total} aria-label='Next page' onClick={() => turn(page + 1)}><Icon name='right' /></button>
       </main>

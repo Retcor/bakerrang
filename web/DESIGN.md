@@ -1354,7 +1354,8 @@ byline, step and running head stays Archivo. Literata never appears outside Stor
   in the desk margins.
 - **Spread:** height-fitted to the viewport (≤ 820px) at a ~1.42:1 ratio (width = `h x 1.42`),
   laid out as verso `1fr` / gutter `1px` / recto `1fr`. Page padding is proportional to height
-  (`7.5% / 7% / 5.5%` of `h`). The verso plate is square at up to `h x 0.66`. A segmented page rule
+  (`7.5% / 7% / 5.5%` of `h`). The verso plate takes the space between
+  running head and folio. A segmented page rule
   sits under the spread (34px segments, 3px bars, the current segment in Ink).
 - **Library:** a single contents leaf, max 860px, centred on the desk.
 - **Below 1000px:** the spread becomes one column. The plate goes full-bleed, then the text; the
@@ -1384,9 +1385,18 @@ control radius. On phone the spread and the plate go to 0 radius because they ar
 - **Spread:** the flagship reading object, described in Layout. The verso holds the plate and the
   recto holds the text, each with a running head and folio. Page turns slide the page content 14px
   over `.26s` (reduced motion is honoured; the running head stays still).
-- **Plate:** a square picture with a 3px radius and a Page Line ring on Page 2. If a page's picture
-  fails, the **typographic plate** replaces the broken image: a large italic Literata folio at
-  `h x 0.22`, opsz 72 and 50% opacity, the title in italic, and a short Archivo caption.
+- **Plate:** always the whole picture, never cropped. The frame takes the picture's own shape (3px
+  radius, Page Line ring) and is scaled to the space between running head and folio: portrait pictures
+  fill the page, older square ones sit centred as full squares. Below 1000px it is full width at its
+  natural height. If a page's picture fails, the **typographic plate** replaces the broken image: a large
+  italic Literata folio at `h x 0.22`, opsz 72 and 50% opacity, the title in italic, and a short Archivo
+  caption (at least 420px tall on phone).
+- **Picture style picker:** below the idea field, a "Picture style" group of thirteen small square tiles
+  (twelve sample thumbnails and a drawn die for Surprise me), seven per row, five below 640px (at least
+  44px). The selected name is written beside the legend. Selection is a 2px Page Ink ring set off from the
+  tile, never gold; the tiles are native radios. On the desktop verso, the selected style's large sample is
+  shown as a square plate with its name in italic Literata; Surprise me keeps the emblem. The compose
+  actions stick to the foot of the recto, which scrolls only when a short window leaves no room.
 - **Contents Entry:** a table-of-contents line on the leaf, laid out as a `64px / 1fr / auto` grid
   (52px on phone). It shows a thumbnail, the Literata title, a dotted leader to the Archivo meta
   (pages · date), and the first line beneath. There is a Page Line divider at rest; hover fills to
