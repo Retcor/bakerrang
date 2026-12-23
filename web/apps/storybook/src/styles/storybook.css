@@ -540,7 +540,8 @@ input {
 .sb-spread {
   --spread-height: min(820px, calc(100dvh - 152px), calc((100vw - 200px) / 1.42));
   display: grid;
-  grid-template-columns: 1fr 1px 1fr;
+  /* minmax(0, …): a long one-line running title must not widen its page. */
+  grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1fr);
   width: calc(var(--spread-height) * 1.42);
   height: var(--spread-height);
   overflow: hidden;
