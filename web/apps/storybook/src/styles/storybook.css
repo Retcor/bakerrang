@@ -1175,6 +1175,57 @@ input {
   text-transform: none;
 }
 
+.sb-background {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 2px 10px 8px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sb-background > div {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--plane-2);
+}
+
+.sb-background label {
+  position: relative;
+  cursor: pointer;
+}
+
+/* Out of sight but focusable: its label is what is seen and pressed. */
+.sb-background input {
+  position: absolute;
+  margin: 0;
+  opacity: 0;
+}
+
+.sb-background input + span {
+  display: flex;
+  min-height: 34px;
+  align-items: center;
+  padding: 0 10px;
+  border-radius: 4px;
+  color: var(--ink-2);
+}
+
+.sb-background input:checked + span {
+  background: var(--gold);
+  color: var(--ink-on-gold);
+}
+
+.sb-background input:focus-visible + span {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+
 .sb-sharedbar {
   height: auto;
   min-height: var(--sb-bar);

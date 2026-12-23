@@ -189,5 +189,5 @@ export const getSharedRecording = async (shareId, pageNumber) => {
 export const getSharedSounds = async (shareId) => {
   const found = await findShared(shareId)
   if (!found || !await canReadAloud(found.story)) return null
-  return toSounds(await findSounds(firestore, found.id, found.story))
+  return toSounds(await findSounds(firestore, found.id, found.story), found.story)
 }

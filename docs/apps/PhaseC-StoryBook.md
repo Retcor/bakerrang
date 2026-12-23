@@ -421,7 +421,7 @@ reuses those made by listening, and a page too big to save (over 900 KB) is refu
 | Route | Returns |
 |---|---|
 | `GET /shared/:shareId` | `{title, createdAt, readAloud, sounds, pages: [{text, image}]}` and nothing else. |
-| `GET /shared/:shareId/sounds` | `{ambience, effects: [{page, word, strength, audio}]}` while read aloud is on (§5.11). |
+| `GET /shared/:shareId/sounds` | `{backgrounds: [{pages, audio}], effects: [{page, word, strength, audio}]}` while read aloud is on (§5.11). |
 | `GET /shared/:shareId/pages/:page/audio` | `audio/mpeg`, with single byte ranges. |
 | `GET /shared/:shareId/pages/:page/timings` | `{words, starts, done: true}` |
 
@@ -450,12 +450,16 @@ complete listen is saved (the response waits up to 3 s for this), so changing vo
 aborted, failed or oversized streams are not saved. Sharing and listening use the same documents. MP3 is 96 kbps
 up to 700 characters, 64 kbps up to 1,200 and 32 kbps beyond.
 
-**Making sounds.** `gpt-6-luna` (`reasoning_effort: 'low'`) picks one background and up to three effects a page
-from the displayed text; `domain/storySounds.js` places each on its first word (at most 12, 0.5–4 s). ElevenLabs
-`eleven_text_to_sound_v3` makes them (15 s looping background first, three requests at once, one retry on 429).
-The background is required; a failed effect is left out. They are stored in `story_sounds/{storyId}`
-`{userId, storyId, textHash, ambience, effects: [{page, word, strength, audio}], createdAt}`, kept under 900 KB,
-and ignored once the text changes. The story prompt asks for audible events so there is something to pick.
+**Making sounds.** `gpt-6-luna` (`reasoning_effort: 'low'`) picks from the displayed text a quiet background for
+each place (at most three, one per page; quiet pages get none) and up to three effects a page.
+`domain/storySounds.js` drops invalid pages and places each effect on its first word (at most 12, 0.5–4 s).
+ElevenLabs `eleven_text_to_sound_v3` makes them (10 s looping backgrounds first, three requests at once, one retry
+on 429). Every chosen background is required; a failed effect is left out. A story with no background is fine, but
+if nothing is made at all that is a failure. They are stored in `story_sounds/{storyId}`
+`{userId, storyId, textHash, backgrounds: [{pages, audio}], effects: [{page, word, strength, audio}], createdAt}`,
+kept under 900 KB (backgrounds first), and ignored once the text changes. Older documents hold one `ambience`
+instead of `backgrounds`; they are not remade, and are served as one background on every page. The story prompt
+asks for audible events so there is something to pick.
 
 **Owner routes.** `GET /storybook/:id/sounds` → `{sounds}` (or null). `POST /storybook/:id/sounds`
 `{replace?}` → `{sounds}`, making them if needed; 30 an hour; 502 if they cannot be made (old ones stay);
@@ -463,15 +467,19 @@ leaving aborts and saves nothing. Public routes never make anything (§5.10).
 
 **Playback** (`state/soundPlayer.js`, Web Audio). A **Sound effects** switch sits beside Keep reading: off by
 default for the owner (`sb.sounds`), on for visitors (`sb.sharedSounds`). The voice waits for the sounds
-(8 s to fetch, 60 s to make) and reads without them on any failure. The background plays 24 dB under the voice
-(18 dB between pages) and effects 14, 10 or 5 dB under, following the word timings. Pause and stalls freeze
-them with the voice. **New sounds** in the reader's story menu replaces them.
+(8 s to fetch, 60 s to make) and reads without them on any failure. A background plays 30 dB under the voice
+(25 dB between pages): first softened with a −10 dB high shelf above 2 kHz, then levelled by its 95th-percentile
+50 ms window, with any louder moment held to 3 dB over that. It carries on over pages that share it and crossfades (about 1.5 s) or fades out otherwise. Effects play 14, 10 or
+5 dB under, following the word timings. Pause and stalls freeze them with the voice. The owner's menu also has
+**Background** (Off, Low which is 6 dB quieter, Normal), shown while sounds are on and kept per device
+(`sb.background`); it applies from the next start or page. Visitors always get Normal. **New sounds** in the
+reader's story menu replaces the sounds.
 
 **Privacy.** Sound descriptions are sent to the provider and not stored. A visitor gets only audio, positions
 and strengths. Deleting a story deletes its sounds; deleting a voice does not.
 
-**Credits.** About 10 ElevenLabs credits per second of sound, roughly 250–300 a story. A reading costs credits
-once per page, voice and text.
+**Credits.** About 100 ElevenLabs credits per background and 10 per second of effects, roughly 200–450 a story.
+A reading costs credits once per page, voice and text.
 
 **Deploy order:** API first, then the app.
 

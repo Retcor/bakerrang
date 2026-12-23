@@ -27,7 +27,7 @@ const fakeSounds = () => ({
   close: vi.fn()
 })
 
-const SOUNDS = { ambience: 'a', effects: [] }
+const SOUNDS = { backgrounds: [{ pages: [1, 2], audio: 'a' }], effects: [] }
 const liveApi = (extra = {}) => ({
   narrationUrl: vi.fn(async (story, page) => `/audio/${page}`),
   narrationTimings: vi.fn().mockResolvedValue({ words: [], starts: [], done: true }),
@@ -74,7 +74,7 @@ describe('sounds while reading', () => {
     expect(hook.audio.src).toBe('/audio/1')
     expect(hook.audio.play).toHaveBeenCalledTimes(2)
     expect(hook.audioFactory).toHaveBeenCalledTimes(1)
-    expect(hook.effects.startPage).toHaveBeenCalledWith({ decoded: SOUNDS }, 1, hook.audio, expect.any(Function))
+    expect(hook.effects.startPage).toHaveBeenCalledWith({ decoded: SOUNDS }, 1, hook.audio, expect.any(Function), 'normal')
     act(() => hook.audio.begin())
     expect(hook.effects.speak).toHaveBeenCalled()
   })
@@ -158,7 +158,7 @@ describe('sounds while reading', () => {
     await act(async () => hook.rerender({ page: 2 }))
     expect(hook.effects.endPage).toHaveBeenCalled()
     expect(hook.effects.stop).not.toHaveBeenCalled()
-    expect(hook.effects.startPage).toHaveBeenLastCalledWith({ decoded: SOUNDS }, 2, hook.audio, expect.any(Function))
+    expect(hook.effects.startPage).toHaveBeenLastCalledWith({ decoded: SOUNDS }, 2, hook.audio, expect.any(Function), 'normal')
     expect(hook.api.getSounds).toHaveBeenCalledTimes(1)
     act(() => hook.audio.finish())
     expect(hook.effects.finish).toHaveBeenCalled()
@@ -174,6 +174,28 @@ describe('sounds while reading', () => {
     }
     return setup({ api, source: recordedNarration(api, 'link', hasSounds), on: false })
   }
+
+  it('keep the chosen background volume, Normal unless a known one is stored', async () => {
+    const hook = setup()
+    expect(hook.result.current.background).toBe('normal')
+    act(() => hook.result.current.setBackground('low'))
+    expect(localStorage.getItem('sb.background')).toBe('low')
+    await start(hook)
+    expect(hook.effects.startPage.mock.calls.at(-1)[4]).toBe('low')
+    cleanup()
+    expect(setup().result.current.background).toBe('low')
+    cleanup()
+    localStorage.setItem('sb.background', 'loud')
+    expect(setup().result.current.background).toBe('normal')
+  })
+
+  it('play a visitor the normal background whatever the owner chose', async () => {
+    localStorage.setItem('sb.background', 'off')
+    const hook = shared(true)
+    expect(hook.result.current.background).toBe('normal')
+    await start(hook)
+    expect(hook.effects.startPage.mock.calls.at(-1)[4]).toBe('normal')
+  })
 
   it('are on for a visitor, unless the story has none', async () => {
     const hook = shared(true)

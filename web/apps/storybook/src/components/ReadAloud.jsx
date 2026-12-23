@@ -27,6 +27,27 @@ export const SoundsSwitch = ({ narration, shared = false }) => {
   )
 }
 
+const BACKGROUNDS = [['off', 'Off'], ['low', 'Low'], ['normal', 'Normal']]
+
+// The Reader has two of these menus, so each needs its own radio name.
+const BackgroundChoice = ({ narration }) => {
+  const name = useId()
+  const label = useId()
+  return (
+    <div className='sb-background' role='radiogroup' aria-labelledby={label}>
+      <span id={label}>Background</span>
+      <div>
+        {BACKGROUNDS.map(([value, text]) => (
+          <label key={value}>
+            <input type='radio' name={name} value={value} checked={(narration.background || 'normal') === value} onChange={() => narration.setBackground(value)} />
+            <span>{text}</span>
+          </label>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 // Pressing it offers the reader's cloned voices. `plain` is for a story recorded
 // beforehand, which simply plays.
 export const ReadAloud = ({ narration, plain = false }) => {
@@ -81,6 +102,7 @@ export const ReadAloud = ({ narration, plain = false }) => {
           <div className='sb-popover__rule' />
           <KeepReadingSwitch narration={narration} />
           <SoundsSwitch narration={narration} />
+          {narration.sounds && <BackgroundChoice narration={narration} />}
         </div>
       )}
     </div>

@@ -1,11 +1,19 @@
-// Plays a story's background and timed effects beside the voice, on Web Audio.
+// Plays a story's backgrounds and timed effects beside the voice, on Web Audio.
 
-// Loudness in dB relative to the voice, which averages about -20 dBFS. The
-// levels were approved by ear.
+// Loudness in dB relative to the voice, which averages about -20 dBFS.
 const VOICE_DB = -20
 const EFFECT_DB = { soft: -14, normal: -10, loud: -5 }
-const AMBIENCE_UNDER_VOICE_DB = -24
-const AMBIENCE_ALONE_DB = -18
+const BACKGROUND_UNDER_VOICE_DB = -30
+const BACKGROUND_ALONE_DB = -25
+// The listener's "Low" setting.
+const LOW_DB = -6
+// A background's level is set by its chirps and ticks, not the quiet between.
+const BACKGROUND_PERCENTILE = 0.95
+// How far a sudden splash or chirp may stand out from that level.
+const SUDDEN_DB = 3
+// Softens the highs, which are what catch the ear.
+const SHELF_HZ = 2000
+const SHELF_DB = -10
 
 const PEAK_MAX = 0.9
 const WINDOW_SECONDS = 0.05
@@ -13,7 +21,7 @@ const EDGE_SECONDS = 0.06
 const CROSSFADE_SECONDS = 1
 const FADE_IN_SECONDS = 1.2
 const LEVEL_SMOOTHING_SECONDS = 0.35
-const END_FADE_SECONDS = 1.5
+const FADE_OUT_SECONDS = 1.5
 const STOP_FADE_SECONDS = 0.2
 const TAIL_SECONDS = 0.25
 // Background tabs run intervals only once a second, so effects are booked ahead.
@@ -26,17 +34,27 @@ const defaultContext = () => {
   return Context ? new Context() : null
 }
 
-// The RMS of what can be heard: windows within 20 dB of the loudest.
-const measure = (buffer) => {
+const windowSize = (buffer) => Math.max(1, Math.round(buffer.sampleRate * WINDOW_SECONDS))
+
+const windowPowers = (buffer) => {
   const data = buffer.getChannelData(0)
-  const size = Math.max(1, Math.round(buffer.sampleRate * WINDOW_SECONDS))
+  const size = windowSize(buffer)
   const powers = []
   for (let from = 0; from < data.length; from += size) {
     const window = data.subarray(from, from + size)
     powers.push(window.reduce((sum, value) => sum + value * value, 0) / window.length)
   }
+  return powers
+}
+
+const backgroundPower = (powers) => [...powers].sort((left, right) => left - right)[Math.ceil(powers.length * BACKGROUND_PERCENTILE) - 1]
+
+// The RMS of what can be heard: windows within 20 dB of the loudest. A
+// background's is that of one of its louder windows.
+const measure = (buffer, isBackground) => {
+  const powers = windowPowers(buffer)
   const floor = powers.reduce((most, power) => Math.max(most, power), 0) / 100
-  const heard = powers.filter((power) => power > 0 && power >= floor)
+  const heard = isBackground ? [backgroundPower(powers)] : powers.filter((power) => power > 0 && power >= floor)
   let peak = 0
   for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
     for (const value of buffer.getChannelData(channel)) peak = Math.max(peak, Math.abs(value))
@@ -46,6 +64,43 @@ const measure = (buffer) => {
 
 // The gain that puts a measured sound `db` below the voice, without clipping.
 const gainFor = ({ rms, peak }, db) => rms ? Math.min(10 ** ((VOICE_DB + db) / 20) / rms, PEAK_MAX / peak) : 0
+
+// The same sound with its highs turned down. Done before measuring, so that a
+// bright sound is not also made quieter than the rest.
+const soften = (buffer) => {
+  const Offline = window.OfflineAudioContext || window.webkitOfflineAudioContext
+  const offline = new Offline(buffer.numberOfChannels, buffer.length, buffer.sampleRate)
+  const source = offline.createBufferSource()
+  const filter = offline.createBiquadFilter()
+  source.buffer = buffer
+  filter.type = 'highshelf'
+  filter.frequency.value = SHELF_HZ
+  filter.gain.value = SHELF_DB
+  source.connect(filter)
+  filter.connect(offline.destination)
+  source.start()
+  return offline.startRendering()
+}
+
+// Turns down, in place, only the moments that jump out of a background.
+const settle = (buffer) => {
+  const size = windowSize(buffer)
+  const powers = windowPowers(buffer)
+  const most = backgroundPower(powers) * 10 ** (SUDDEN_DB / 10)
+  const gains = powers.map((power) => power > most ? Math.sqrt(most / power) : 1)
+  // Its neighbors go down too, so the change is over before the sound begins.
+  const held = gains.map((gain, index) => Math.min(gain, gains[index - 1] ?? 1, gains[index + 1] ?? 1))
+  for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
+    const data = buffer.getChannelData(channel)
+    for (let index = 0; index < data.length; index += 1) {
+      const position = Math.max(0, index / size - 0.5)
+      const before = Math.floor(position)
+      const from = held[before]
+      data[index] *= from + ((held[before + 1] ?? from) - from) * (position - before)
+    }
+  }
+  return buffer
+}
 
 // MP3 pads both ends with silence: trim them, then fade the end over the start
 // so that the loop has no gap.
@@ -71,8 +126,10 @@ export const createSoundPlayer = ({ contextFactory = defaultContext } = {}) => {
   let context = null
   let paused = false
   let speaking = false
-  // {source, gain, buffer} for the background, and the same plus `when` for effects.
-  let ambience = null
+  // {source, gain} for the background, and the same plus `when` for effects.
+  let background = null
+  // The background last faded out, which may still be sounding.
+  let leaving = null
   let effects = new Set()
   let interval
 
@@ -99,33 +156,37 @@ export const createSoundPlayer = ({ contextFactory = defaultContext } = {}) => {
     source.stop(now + seconds)
   }
 
-  const ambienceLevel = () => speaking ? ambience.speaking : ambience.alone
+  const backgroundLevel = () => speaking ? background.speaking : background.alone
 
-  const stopAmbience = (seconds) => {
-    if (ambience) silence(ambience, seconds)
-    ambience = null
+  const stopBackground = (seconds) => {
+    if (background) {
+      silence(background, seconds)
+      leaving = background
+    }
+    background = null
   }
 
-  const startAmbience = (sound) => {
-    if (ambience?.sound === sound) return
-    stopAmbience(STOP_FADE_SECONDS)
+  // Carries on if it is already playing, else crossfades to it.
+  const startBackground = (sound, scale) => {
+    if (background?.sound === sound) return
+    stopBackground(FADE_OUT_SECONDS)
     if (!sound) return
-    ambience = { ...play(sound.buffer), sound, speaking: sound.speaking, alone: sound.alone }
-    ambience.source.loop = true
+    background = { ...play(sound.buffer), sound, speaking: sound.speaking * scale, alone: sound.alone * scale }
+    background.source.loop = true
     const now = context.currentTime
-    ambience.gain.gain.setValueAtTime(0, now)
-    ambience.gain.gain.linearRampToValueAtTime(ambienceLevel(), now + FADE_IN_SECONDS)
-    ambience.source.start()
+    background.gain.gain.setValueAtTime(0, now)
+    background.gain.gain.linearRampToValueAtTime(backgroundLevel(), now + FADE_IN_SECONDS)
+    background.source.start()
   }
 
   const setSpeaking = (next) => {
     if (speaking === next) return
     speaking = next
-    if (!ambience) return
+    if (!background) return
     const now = context.currentTime
-    ambience.gain.gain.cancelScheduledValues(now)
-    ambience.gain.gain.setValueAtTime(ambience.gain.gain.value, now)
-    ambience.gain.gain.setTargetAtTime(ambienceLevel(), now, LEVEL_SMOOTHING_SECONDS)
+    background.gain.gain.cancelScheduledValues(now)
+    background.gain.gain.setValueAtTime(background.gain.gain.value, now)
+    background.gain.gain.setTargetAtTime(backgroundLevel(), now, LEVEL_SMOOTHING_SECONDS)
   }
 
   const schedule = ({ buffer, level }, delay) => {
@@ -147,7 +208,10 @@ export const createSoundPlayer = ({ contextFactory = defaultContext } = {}) => {
 
   const stop = () => {
     endEffects(STOP_FADE_SECONDS)
-    stopAmbience(STOP_FADE_SECONDS)
+    // Frozen mid-fade, it would be heard again at the next reading.
+    if (paused && leaving) silence(leaving, 0)
+    stopBackground(STOP_FADE_SECONDS)
+    leaving = null
     paused = false
     speaking = false
   }
@@ -165,26 +229,33 @@ export const createSoundPlayer = ({ contextFactory = defaultContext } = {}) => {
       return true
     },
 
-    // Decodes {ambience, effects} from base64. Null when nothing can be played.
+    // Decodes {backgrounds, effects} from base64. Null without Web Audio.
     async load (sounds) {
       if (!context || !sounds) return null
-      const decode = async (data) => {
+      const decode = async ({ audio }, isBackground) => {
         try {
-          const buffer = await context.decodeAudioData(Uint8Array.from(atob(data), (character) => character.charCodeAt(0)).buffer)
-          return { buffer, loudness: measure(buffer) }
+          const decoded = await context.decodeAudioData(Uint8Array.from(atob(audio), (character) => character.charCodeAt(0)).buffer)
+          const buffer = isBackground ? settle(await soften(decoded)) : decoded
+          return { buffer, loudness: measure(buffer, isBackground) }
         } catch {
           return null
         }
       }
-      const [background, ...decoded] = await Promise.all([sounds.ambience, ...sounds.effects.map((effect) => effect.audio)].map(decode))
+      const [loops, decoded] = await Promise.all([
+        Promise.all(sounds.backgrounds.map((item) => decode(item, true))),
+        Promise.all(sounds.effects.map((item) => decode(item, false)))
+      ])
       return {
-        ambience: background?.loudness.rms
-          ? {
-              buffer: seamless(context, background.buffer),
-              speaking: gainFor(background.loudness, AMBIENCE_UNDER_VOICE_DB),
-              alone: gainFor(background.loudness, AMBIENCE_ALONE_DB)
-            }
-          : null,
+        backgrounds: sounds.backgrounds.flatMap(({ pages }, index) => {
+          const sound = loops[index]
+          if (!sound?.loudness.rms) return []
+          return [{
+            pages,
+            buffer: seamless(context, sound.buffer),
+            speaking: gainFor(sound.loudness, BACKGROUND_UNDER_VOICE_DB),
+            alone: gainFor(sound.loudness, BACKGROUND_ALONE_DB)
+          }]
+        }),
         effects: sounds.effects.flatMap(({ page, word, strength }, index) => {
           const sound = decoded[index]
           const level = sound ? gainFor(sound.loudness, EFFECT_DB[strength] ?? EFFECT_DB.normal) : 0
@@ -193,12 +264,14 @@ export const createSoundPlayer = ({ contextFactory = defaultContext } = {}) => {
       }
     },
 
-    // Starts the background, and books this page's effects as `audio` reaches
-    // their words. `getStarts` returns the word timings known so far.
-    startPage (set, page, audio, getStarts) {
+    // Starts this page's background, and books its effects as `audio` reaches
+    // their words. `getStarts` returns the word timings known so far, and
+    // `volume` is the background setting: 'off', 'low' or 'normal'.
+    startPage (set, page, audio, getStarts, volume = 'normal') {
       if (!context || !set) return
       clearInterval(interval)
-      startAmbience(set.ambience)
+      const sound = volume === 'off' ? undefined : set.backgrounds.find((item) => item.pages.includes(page))
+      startBackground(sound, volume === 'low' ? 10 ** (LOW_DB / 20) : 1)
       const waiting = new Set(set.effects.filter((effect) => effect.page === page))
       const tick = () => {
         const starts = getStarts()
@@ -245,9 +318,9 @@ export const createSoundPlayer = ({ contextFactory = defaultContext } = {}) => {
     // Reading reached its end: fade out, letting a sounding effect play on meanwhile.
     finish () {
       clearInterval(interval)
-      for (const effect of effects) silence(effect, effect.when > context.currentTime ? 0 : END_FADE_SECONDS)
+      for (const effect of effects) silence(effect, effect.when > context.currentTime ? 0 : FADE_OUT_SECONDS)
       effects = new Set()
-      stopAmbience(END_FADE_SECONDS)
+      stopBackground(FADE_OUT_SECONDS)
       speaking = false
     },
 

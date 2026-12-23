@@ -18,6 +18,15 @@ const readSounds = (storage, { soundsKey, soundsDefault }) => {
   } catch { return soundsDefault }
 }
 
+const BACKGROUNDS = ['off', 'low', 'normal']
+
+const readBackground = (storage, { backgroundKey }) => {
+  try {
+    const stored = backgroundKey ? storage.getItem(backgroundKey) : null
+    return BACKGROUNDS.includes(stored) ? stored : 'normal'
+  } catch { return 'normal' }
+}
+
 // A moment of silence. iPhone and Safari only let an element that a tap started
 // play later, and the sounds may take a while, so this is played in the tap.
 const SILENCE = 'data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA=='
@@ -48,6 +57,7 @@ export const useNarration = ({ api, source, storyId, page, total = 1, onAdvance,
   const [error, setError] = useState(null)
   const [timings, setTimings] = useState(null)
   const [sounds, setSoundsState] = useState(() => readSounds(storage, narrationSource))
+  const [background, setBackgroundState] = useState(() => readBackground(storage, narrationSource))
   const [preparing, setPreparing] = useState(false)
   const soundsRef = useRef(sounds)
   const timingsRef = useRef(null)
@@ -68,7 +78,7 @@ export const useNarration = ({ api, source, storyId, page, total = 1, onAdvance,
   const beginRef = useRef(null)
   // Read when a page ends, which may be long after playback started.
   const latest = useRef({})
-  latest.current = { keepReading, page, total, onAdvance }
+  latest.current = { keepReading, page, total, onAdvance, background }
 
   // Ends the current playback but leaves the audio element as it is.
   const release = useCallback(() => {
@@ -167,7 +177,7 @@ export const useNarration = ({ api, source, storyId, page, total = 1, onAdvance,
 
   const playSounds = useCallback((set) => {
     const current = pageRef.current
-    if (current && set) player.startPage(set, current.page, current.audio, () => timingsRef.current?.starts)
+    if (current && set) player.startPage(set, current.page, current.audio, () => timingsRef.current?.starts, latest.current.background)
   }, [player])
 
   // Resolves to the story's decoded sounds or null. They are an extra, so every
@@ -314,6 +324,11 @@ export const useNarration = ({ api, source, storyId, page, total = 1, onAdvance,
     setKeepReadingState(next)
   }, [storage])
 
+  const setBackground = useCallback((next) => {
+    try { storage.setItem(narrationSource.backgroundKey, next) } catch {}
+    setBackgroundState(next)
+  }, [narrationSource, storage])
+
   const pause = useCallback(() => {
     if (!audioRef.current) return
     audioRef.current.pause()
@@ -346,5 +361,5 @@ export const useNarration = ({ api, source, storyId, page, total = 1, onAdvance,
 
   useWakeLock(keepReading && (status === 'playing' || status === 'loading'))
 
-  return { voices, voicesStatus, voiceId, status, error, timings, keepReading, setKeepReading, sounds, setSounds, preparing, forgetSounds, getTime, loadVoices, start, pause, resume, stop }
+  return { voices, voicesStatus, voiceId, status, error, timings, keepReading, setKeepReading, sounds, setSounds, background, setBackground, preparing, forgetSounds, getTime, loadVoices, start, pause, resume, stop }
 }
