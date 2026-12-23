@@ -355,6 +355,11 @@ input {
   z-index: 2;
 }
 
+/* Above the menu buttons of the rows below, which would show through it. */
+.sb-entry > .sb-menu.is-open {
+  z-index: 4;
+}
+
 .sb-entry .sb-menu__trigger {
   border-color: transparent;
   background: transparent;
