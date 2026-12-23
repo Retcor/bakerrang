@@ -70,13 +70,16 @@ Full inventory and architecture: `docs/apps/PhaseC-StoryBook.md`; surface brief:
 `.impeccable/surfaces/storybook.md`.
 
 - **What it does:** from one short idea, writes a short story (usually three paragraphs, one per page),
-  generates one square illustration per page, keeps it in a private library, and reads any page aloud in
-  a voice the user has cloned in their BakerRang account.
+  generates one illustration per page in a picture style the user chooses (twelve, or Surprise me),
+  keeps it in a private library, and reads any page aloud in a voice the user has cloned in their
+  BakerRang account. Pictures are portrait; stories made before styles have square ones.
 - **Audience:** all ages, general (product-owner decision) — not a children's app; image prompts stay
   kid-safe server-side.
-- **A story** = title, the idea, created date, page texts, one picture (or none) per page, thumbnail — one
+- **A story** = title, the idea, created date, page texts, one picture (or none) per page, thumbnail,
+  picture style and character descriptions — one
   private Firestore document owned by the user. No sharing, public links, export, or text editing exist.
-- **Saving:** every completed story auto-saves, titled from the idea; rename/delete later.
+- **Saving:** every completed story auto-saves under a short generated title (from the idea if there is
+  none); rename/delete later.
 - **Narration:** cloned voices only; users without one are pointed to Account. No stock voice.
 - **AI dependencies:** story text + pictures (OpenAI), narration (ElevenLabs). Library, reading, rename
   and delete don't need them. No quotas, pricing, or usage limits exist; none may be claimed.

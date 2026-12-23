@@ -704,13 +704,14 @@ input {
   font: 400 1rem/1.55 var(--sb-serif);
 }
 
+/* Scrolls only when a short window or the offline notice leaves no room. */
 .sb-compose-text {
-  overflow: visible;
+  overflow: auto;
 }
 
 .sb-compose-text textarea {
   width: 100%;
-  min-height: 4.6em;
+  min-height: 3em;
   resize: none;
   padding: 4px 0 10px;
   border: 0;
@@ -744,16 +745,115 @@ input {
 }
 
 .sb-help {
-  margin-top: 22px !important;
+  margin-top: 12px !important;
   color: var(--sb-page-ink-2);
-  font: 400 15px/1.6 "Archivo", sans-serif;
+  font: 400 14px/1.5 "Archivo", sans-serif;
 }
 
 .sb-compose-actions {
+  position: sticky;
+  bottom: 0;
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-top: 26px;
+  margin-top: 8px;
+  padding: 8px 0 4px;
+  background: var(--sb-page);
+}
+
+.sb-styles {
+  min-width: 0;
+  margin: 12px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.sb-styles legend {
+  padding: 0;
+  color: var(--sb-page-ink-3);
+  font: 600 12.5px/1.4 "Archivo", sans-serif;
+}
+
+.sb-styles legend span {
+  margin-left: 6px;
+  color: var(--sb-page-ink);
+}
+
+/* The padding keeps selection and focus rings inside the scrolling column. */
+.sb-styles__grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+  max-width: 440px;
+  padding: 8px 5px 2px;
+}
+
+.sb-style {
+  position: relative;
+  aspect-ratio: 1;
+}
+
+.sb-style input {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.sb-style__tile {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  border-radius: var(--radius-inner);
+  background: var(--sb-page-2);
+  box-shadow: 0 0 0 1px var(--sb-page-line);
+  color: var(--sb-page-ink-2);
+}
+
+.sb-style__tile img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
+
+.sb-style input:checked + .sb-style__tile {
+  box-shadow: 0 0 0 2px var(--sb-page), 0 0 0 4px var(--sb-page-ink);
+}
+
+.sb-style input:focus-visible + .sb-style__tile {
+  outline: 2px solid var(--focus);
+  outline-offset: 5px;
+}
+
+.sb-sample {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin: 0;
+}
+
+.sb-sample img {
+  display: block;
+  width: min(100%, calc(var(--spread-height) * 0.66));
+  aspect-ratio: 1;
+  border-radius: var(--radius-inner);
+  box-shadow: 0 0 0 1px var(--sb-page-line);
+}
+
+.sb-sample figcaption {
+  color: var(--sb-page-ink-2);
+  font: italic 400 1rem var(--sb-serif);
 }
 
 .sb-idea {
@@ -1046,29 +1146,44 @@ input {
   cursor: default;
 }
 
+/* The whole picture, never cropped: the frame is the picture's own shape,
+   scaled to the space left on the page. */
 .sb-plate {
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  container-type: size;
+}
+
+.sb-plate img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  margin: auto;
+  border-radius: var(--radius-inner);
+  box-shadow: 0 0 0 1px var(--sb-page-line);
+}
+
+.sb-plate img[style] {
+  width: min(100cqw, 100cqh * var(--sb-ratio));
+  height: auto;
+  aspect-ratio: var(--sb-ratio);
+}
+
+.sb-plate--type {
   display: grid;
   width: min(100%, calc(var(--spread-height) * 0.66));
-  aspect-ratio: 1;
-  flex: 1;
-  place-items: center;
   align-self: center;
+  place-items: center;
+  align-content: center;
+  gap: 10px;
   overflow: hidden;
   border-radius: var(--radius-inner);
   background: var(--sb-page-2);
   box-shadow: 0 0 0 1px var(--sb-page-line);
-}
-
-.sb-plate img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.sb-plate--type {
-  align-content: center;
-  gap: 10px;
+  container-type: normal;
   text-align: center;
 }
 
@@ -1325,13 +1440,29 @@ input {
     padding: 0;
   }
 
-  .sb-plate,
+  .sb-plate--type,
   .sb-welcome-art {
     width: 100%;
     border-radius: 0;
     box-shadow: none;
   }
 
+  .sb-plate {
+    flex: none;
+    container-type: normal;
+  }
+
+  .sb-plate img,
+  .sb-plate img[style] {
+    position: static;
+    width: 100%;
+    max-height: none;
+    height: auto;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  /* No aspect-ratio here: with a minimum height it would widen the page. */
   .sb-plate--type {
     min-height: 420px;
     padding: 40px 20px;
@@ -1450,6 +1581,10 @@ input {
 }
 
 @media (max-width: 640px) {
+  .sb-styles__grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
   .sb-desk {
     padding: 0 0 110px;
   }

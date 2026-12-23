@@ -1,5 +1,7 @@
 import { db } from '../client/firestoreClient.js'
+import { isImageStyle } from '../domain/imageStyles.js'
 import { NARRATION_MAX, sanitizeNarration, stripTags } from '../domain/narration.js'
+import { SCENE_MAX, isCharacterList } from '../domain/story.js'
 
 const STORIES = 'storybooks'
 const STORY_ID = /^[A-Za-z0-9-]{1,64}$/
@@ -39,10 +41,19 @@ const validateStory = (input) => {
     if (!page || typeof page !== 'object' || Array.isArray(page)) invalid('Story page is invalid')
     if (typeof page.reply !== 'string' || page.reply.length > 5000) invalid('Story page text is invalid')
     if (page.image !== null && typeof page.image !== 'string') invalid('Story page image is invalid')
-    if (page.narration === undefined) return { reply: page.reply, image: page.image }
-    if (typeof page.narration !== 'string' || page.narration.length > NARRATION_MAX) invalid('Story page narration is invalid')
-    return { reply: page.reply, image: page.image, narration: sanitizeNarration(page.narration) }
+    const saved = { reply: page.reply, image: page.image }
+    if (page.narration !== undefined) {
+      if (typeof page.narration !== 'string' || page.narration.length > NARRATION_MAX) invalid('Story page narration is invalid')
+      saved.narration = sanitizeNarration(page.narration)
+    }
+    if (page.scene !== undefined) {
+      if (typeof page.scene !== 'string' || page.scene.length > SCENE_MAX) invalid('Story page scene is invalid')
+      saved.scene = page.scene
+    }
+    return saved
   })
+  if (story.style !== undefined && !isImageStyle(story.style)) invalid('Story style is invalid')
+  if (story.characters !== undefined && !isCharacterList(story.characters)) invalid('Story characters are invalid')
 
   return {
     id: story.id,
@@ -50,7 +61,9 @@ const validateStory = (input) => {
     prompt: story.prompt,
     createdAt: story.createdAt,
     thumbnail: story.thumbnail,
-    pages
+    pages,
+    ...(story.style !== undefined ? { style: story.style } : {}),
+    ...(story.characters !== undefined ? { characters: story.characters.map(({ name, look }) => ({ name, look })) } : {})
   }
 }
 

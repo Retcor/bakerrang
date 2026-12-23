@@ -16,9 +16,13 @@ export const createStoriesApi = ({ apiClient, apiBaseUrl }) => ({
   deleteStory: async (id) => jsonOrThrow(await apiClient.request(`/storybook/${encodeURIComponent(id)}`, { method: 'DELETE' })),
   writeStory: async (idea, { signal } = {}) => {
     const payload = await jsonOrThrow(await apiClient.request('/chat/gpt/story', { method: 'POST', body: { idea, format: 'narrated' }, signal }))
-    return Array.isArray(payload?.pages) ? payload.pages : []
+    return {
+      title: typeof payload?.title === 'string' ? payload.title.trim() : '',
+      characters: Array.isArray(payload?.characters) ? payload.characters : [],
+      pages: Array.isArray(payload?.pages) ? payload.pages : []
+    }
   },
-  drawPage: async (previous, text, { signal } = {}) => textOrThrow(await apiClient.request('/chat/gpt/image', { method: 'POST', body: { prompt: `${previous || ''}${text}` }, signal })),
+  drawPage: async (scene, { style, characters }, { signal } = {}) => textOrThrow(await apiClient.request('/chat/gpt/image', { method: 'POST', body: { prompt: scene, style, characters }, signal })),
   listVoices: async () => jsonOrThrow(await apiClient.request('/text/to/speech/v1/voices')),
   narrationUrl: async (storyId, page, voiceId, { signal } = {}) => {
     const payload = await jsonOrThrow(await apiClient.request(`/storybook/${encodeURIComponent(storyId)}/narration-tokens`, { method: 'POST', body: { voiceId, page }, signal }))

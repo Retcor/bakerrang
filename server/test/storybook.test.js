@@ -188,6 +188,45 @@ test('validation remains strict for saves and title-only patches', async () => {
   }
 })
 
+test('style, characters and scenes are stored when sent and omitted when not', async () => {
+  const characters = [{ name: 'Fox', look: 'A small red fox.' }]
+  const create = await request('/storybook', {
+    userId: 'A',
+    method: 'POST',
+    body: story({ style: 'comic', characters: [{ ...characters[0], extra: 'dropped' }], pages: [{ reply: 'One.', image: null, scene: 'Fox runs.' }] })
+  })
+  assert.equal(create.status, 200)
+  const saved = firestore.data('storybooks/story-a')
+  assert.equal(saved.style, 'comic')
+  assert.deepEqual(saved.characters, characters)
+  assert.deepEqual(saved.pages, [{ reply: 'One.', image: null, scene: 'Fox runs.' }])
+
+  assert.equal((await request('/storybook', { userId: 'A', method: 'POST', body: story({ id: 'plain' }) })).status, 200)
+  const plain = firestore.data('storybooks/plain')
+  assert.deepEqual(Object.keys(plain), ['id', 'title', 'prompt', 'createdAt', 'thumbnail', 'pages', 'userId'])
+  assert.deepEqual(Object.keys(plain.pages[0]), ['reply', 'image'])
+
+  const [summary] = await (await request('/storybook?view=summary', { userId: 'A' })).json()
+  assert.deepEqual(Object.keys(summary), ['id', 'title', 'createdAt', 'pageCount', 'excerpt', 'thumbnail'])
+})
+
+test('style, characters and scenes outside their limits are rejected', async () => {
+  const character = { name: 'Fox', look: 'Red.' }
+  const scene = (value) => ({ pages: [{ reply: 'x', image: null, scene: value }] })
+  const invalid = [
+    { style: 'oil' }, { style: null }, { style: 'toString' },
+    { characters: 'Fox' }, { characters: null }, { characters: Array(5).fill(character) },
+    { characters: [{ name: 'n'.repeat(81), look: 'x' }] }, { characters: [{ name: 'Fox', look: 'l'.repeat(401) }] },
+    { characters: [{ name: 'Fox' }] }, { characters: [null] },
+    scene(5), scene(null), scene('s'.repeat(601))
+  ]
+  for (const overrides of invalid) {
+    const response = await request('/storybook', { userId: 'A', method: 'POST', body: story(overrides) })
+    assert.equal(response.status, 400, JSON.stringify(overrides))
+  }
+  assert.equal(firestore.data('storybooks/story-a'), undefined)
+})
+
 test('Firestore size rejection maps to the compatible 413 response', async () => {
   firestore.beforeTransactionSet = () => {
     throw Object.assign(new Error('INVALID_ARGUMENT: maximum document size exceeded'), { code: 3 })

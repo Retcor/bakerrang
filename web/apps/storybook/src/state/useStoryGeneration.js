@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { deriveTitle } from '../text.js'
 
-export const compressImage = (base64, maxWidth = 400, quality = 0.82) => new Promise((resolve, reject) => {
+const PAGE_WIDTH = 560
+const SMALL_PAGE_WIDTH = 400
+// A story is one Firestore document, capped at 1 MiB; this leaves headroom.
+const STORY_BYTES_MAX = 900 * 1000
+
+const byteLength = (story) => new TextEncoder().encode(JSON.stringify(story)).length
+
+export const compressImage = (base64, maxWidth = PAGE_WIDTH, quality = 0.82) => new Promise((resolve, reject) => {
   const image = new window.Image()
   image.onload = () => {
     try {
@@ -16,10 +23,11 @@ export const compressImage = (base64, maxWidth = 400, quality = 0.82) => new Pro
     }
   }
   image.onerror = () => reject(new Error('Picture could not be prepared'))
-  image.src = `data:image/png;base64,${base64}`
+  // '/9j/' is how base64 JPEG data begins.
+  image.src = `data:image/${base64.startsWith('/9j/') ? 'jpeg' : 'png'};base64,${base64}`
 })
 
-const initialState = { phase: 'idle', idea: '', total: 0, done: [], pages: [], story: null, error: null }
+const initialState = { phase: 'idle', idea: '', style: '', total: 0, done: [], pages: [], story: null, error: null }
 const guardedPhases = new Set(['writing', 'drawing', 'saving', 'saveFailed'])
 
 export const useStoryGeneration = ({ api, onSaved, imageProcessor = compressImage, randomUUID = () => crypto.randomUUID(), now = () => new Date().toISOString(), windowObject = window, documentObject = document }) => {
@@ -37,23 +45,24 @@ export const useStoryGeneration = ({ api, onSaved, imageProcessor = compressImag
     }
   }, [api, onSaved])
 
-  const start = useCallback(async (rawIdea) => {
+  const start = useCallback(async (rawIdea, style) => {
     const idea = String(rawIdea || '').trim()
     if (!idea) return
     abortRef.current?.abort()
     const controller = new AbortController()
     abortRef.current = controller
-    setState({ ...initialState, phase: 'writing', idea })
+    setState({ ...initialState, phase: 'writing', idea, style })
     try {
       const written = await api.writeStory(idea, { signal: controller.signal })
-      const drafts = written.filter((page) => page?.reply?.trim())
+      const { characters } = written
+      const drafts = written.pages.filter((page) => page?.reply?.trim())
       const replies = drafts.map((page) => page.reply)
       if (!replies.length) throw new Error('The story came back empty')
       setState((current) => ({ ...current, phase: 'drawing', total: replies.length, done: Array(replies.length).fill(false), pages: replies.map((reply) => ({ reply, image: null })) }))
 
       const pictures = await Promise.all(replies.map(async (reply, index) => {
         try {
-          const image = await api.drawPage(replies[index - 1] ?? '', reply, { signal: controller.signal })
+          const image = await api.drawPage(drafts[index].scene || reply, { style, characters }, { signal: controller.signal })
           return image || null
         } catch (error) {
           if (controller.signal.aborted) throw error
@@ -64,18 +73,22 @@ export const useStoryGeneration = ({ api, onSaved, imageProcessor = compressImag
       }))
       if (controller.signal.aborted) return
 
-      const pages = await Promise.all(replies.map(async (reply, index) => {
-        let image = null
-        if (pictures[index]) {
-          try { image = await imageProcessor(pictures[index], 400, 0.82) } catch {}
-        }
-        return { reply, narration: drafts[index].narration, image }
-      }))
-      let thumbnail = null
-      if (pictures[0]) {
-        try { thumbnail = await imageProcessor(pictures[0], 200, 0.75) } catch {}
+      const resize = async (picture, width, quality) => {
+        if (!picture) return null
+        try { return await imageProcessor(picture, width, quality) } catch { return null }
       }
-      const story = { id: randomUUID(), title: deriveTitle(idea), prompt: idea, createdAt: now(), thumbnail, pages }
+      const pages = await Promise.all(replies.map(async (reply, index) => {
+        const { narration, scene } = drafts[index]
+        return { reply, narration, ...(scene ? { scene } : {}), image: await resize(pictures[index], PAGE_WIDTH, 0.82) }
+      }))
+      const thumbnail = await resize(pictures[0], 200, 0.75)
+      const story = { id: randomUUID(), title: written.title || deriveTitle(idea), prompt: idea, createdAt: now(), thumbnail, style, characters, pages }
+      if (byteLength(story) > STORY_BYTES_MAX) {
+        story.pages = await Promise.all(pages.map(async (page, index) => ({
+          ...page,
+          image: await resize(pictures[index], SMALL_PAGE_WIDTH, 0.82) ?? page.image
+        })))
+      }
       await persist(story)
     } catch (error) {
       if (controller.signal.aborted) return
