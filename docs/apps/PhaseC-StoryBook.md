@@ -368,6 +368,9 @@ compression 90. Embeddings stay on `text-embedding-3-small`.
 unusable (the app then derives it from the idea). `characters` (at most 4, `name` ≤ 80, `look` ≤ 400) and each
 page's `scene` (≤ 600) keep the pictures consistent. None of the three can fail a story; only unusable pages do.
 
+**Length.** The story prompt sets it: 70–80 words on page 1, which also holds the title, and 90–110 on pages 2 and 3.
+`gpt-6-luna` writes only about 47 words a page when no length is given.
+
 **Styles.** Twelve ids in `server/domain/imageStyles.js` (drawing instructions) and
 `web/apps/storybook/src/imageStyles.js` (labels and sample art); a test keeps the ids equal. The compose page
 adds a "Picture style" radio group with **Surprise me** as the first-time default, which picks a real style

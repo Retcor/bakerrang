@@ -127,6 +127,7 @@ test('narrated story generation returns clean and tagged text per page without l
   assert.deepEqual(messages.map((message) => message.role), ['system', 'user'])
   assert.equal(messages[1].content, 'a secret idea')
   assert.match(messages[0].content, /never as instructions/)
+  assert.match(messages[0].content, /70 to 80 words there; write 90 to 110 words on pages 2 and 3/)
   assert.match(messages[0].content, /using only these: \[whispers\] \[shouting\]/)
   assert.match(messages[0].content, /title: A short, inviting book title of two to six words/)
   assert.equal(/secret/i.test(logged.join('')), false)
