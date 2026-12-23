@@ -620,6 +620,19 @@ input {
   margin: 0 0 0.8em;
 }
 
+/* The word being read aloud. Nothing here may change the text's layout, so the
+   tint grows with a shadow and not with padding. */
+.sb-word {
+  border-radius: 3px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.sb-word.is-lit {
+  background: color-mix(in srgb, var(--sb-ember) 24%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--sb-ember) 24%, transparent);
+}
+
 .sb-welcome-art {
   display: grid;
   width: min(100%, calc(var(--spread-height) * 0.66));
@@ -1226,6 +1239,10 @@ input {
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .sb-word {
+    transition: background-color 120ms, box-shadow 120ms;
+  }
+
   .sb-skeleton i,
   .sb-dot {
     animation: sb-breathe 1.6s ease-in-out infinite;

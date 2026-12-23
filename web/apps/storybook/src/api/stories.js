@@ -23,5 +23,6 @@ export const createStoriesApi = ({ apiClient, apiBaseUrl }) => ({
   narrationUrl: async (storyId, page, voiceId, { signal } = {}) => {
     const payload = await jsonOrThrow(await apiClient.request(`/storybook/${encodeURIComponent(storyId)}/narration-tokens`, { method: 'POST', body: { voiceId, page }, signal }))
     return joinApiUrl(apiBaseUrl, payload.url)
-  }
+  },
+  narrationTimings: (audioUrl, { signal } = {}) => apiClient.getJson(`${audioUrl}/timings`, { signal })
 })

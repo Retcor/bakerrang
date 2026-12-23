@@ -52,7 +52,7 @@ beforeEach(() => {
     api: {}
   }
   generationState = { state: { phase: 'idle', idea: '', total: 0, done: [], pages: [] }, start: vi.fn(), retrySave: vi.fn(), reset: vi.fn() }
-  narrationState = { status: 'idle', stop: vi.fn(), pause: vi.fn(), resume: vi.fn(), loadVoices: vi.fn(), start: vi.fn(), voicesStatus: 'idle', voices: null, error: null }
+  narrationState = { status: 'idle', timings: null, getTime: () => 0, stop: vi.fn(), pause: vi.fn(), resume: vi.fn(), loadVoices: vi.fn(), start: vi.fn(), voicesStatus: 'idle', voices: null, error: null }
   sessionStorage.clear()
   localStorage.clear()
 })
@@ -195,8 +195,8 @@ describe('read aloud playback controls', () => {
     storiesState.getStory.mockResolvedValue({ ...story, pages: [{ reply: '[whispers] One. Two.', image: null }] })
     narrationState.status = 'playing'
     renderRoute('/story/story-1/1')
-    const text = await screen.findByText('One. Two.')
-    expect(text.tagName).toBe('P')
+    const text = await screen.findByText((content, element) => element.tagName === 'P' && element.textContent === 'One. Two.')
+    expect([...text.querySelectorAll('span')].map((word) => word.textContent)).toEqual(['One.', 'Two.'])
     expect(screen.queryByText(/\[whispers\]/)).toBeNull()
   })
 })

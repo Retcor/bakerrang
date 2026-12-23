@@ -1300,10 +1300,11 @@ leaf (library contents) and the spread (reader, compose, welcome) carry Page col
 Chrome stays on the world's desk, plane and ink tokens: bars, menus, dialogs, turn buttons and the
 page rule. A control that sits *on* the page swaps its hairline and hover to Page Line and Page 2.
 
-**The Ember Marker Rule.** Story Ember (`#F08A5D` dark / `#C25A34` light) has exactly three roles:
+**The Ember Marker Rule.** Story Ember (`#F08A5D` dark / `#C25A34` light) has exactly four roles:
 the drawn Story Book emblem (including the emblem in the empty and compose-idle states), the ribbon
-"you stopped here" marker, and hover affordances. It never sets text, never fills a surface or a
-button, and never draws a border wider than 1px. The 9x22px ribbon is the only solid ember mark.
+"you stopped here" marker, hover affordances, and a soft tint (24% Ember) behind the one word being
+read aloud. It never sets text, never fills a surface or a button, and never draws a border wider
+than 1px. The 9x22px ribbon is the only solid ember mark.
 
 **The One Gold Action Still Rule.** Gold remains one primary action per surface. Examples are
 "Begin a new story", "Write the story", "Sign in with Google" and "Try again". On phones the
@@ -1396,9 +1397,11 @@ control radius. On phone the spread and the plate go to 0 radius because they ar
 - **Compose recto:** the idea field is a Literata textarea with only a bottom hairline, which turns
   into a gold-text underline on focus. Generation is shown as a stepped list (a spinner, then
   done/error) plus a row of square page slots on the verso that fill as each real picture arrives.
-- **Narration:** a page is read aloud as one piece and its text stays in Page Ink throughout; there is
-  no highlight. The Read aloud button becomes Starting… (press to cancel), then Pause, then Resume with
-  a square Stop button beside it. Stop returns to Read aloud and its voice menu.
+- **Narration:** a page is read aloud as one piece and its text stays in Page Ink throughout, with no
+  dimming. The word being read sits on a soft Story Ember tint with a 3px radius, grown with a 2px
+  shadow so that no text moves; it stays lit while paused. The Read aloud button becomes Starting…
+  (press to cancel), then Pause, then Resume with a square Stop button beside it. Stop returns to Read
+  aloud and its voice menu.
 
 ### Do's and Don'ts (Story Book)
 
@@ -1407,7 +1410,7 @@ control radius. On phone the spread and the plate go to 0 radius because they ar
 - **Do** keep the light desk `#e6e1d8` scoped to Story Book.
 - **Do** draw the gutter as a 1px rule and outline plates with a 1px ring.
 - **Don't** use Story Ember as text, as a surface or button fill, or as a wide border. Its only
-  roles are the emblem, the ribbon and hover.
+  roles are the emblem, the ribbon, hover and the read-aloud word tint.
 - **Don't** add a second gold action to a Story Book surface, including inline rename.
 - **Don't** fake the book with texture, fold shading, curls or leather. Proportion, folio, running
   head and serif carry the book.

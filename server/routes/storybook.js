@@ -5,6 +5,8 @@ import { speakableText } from '../domain/narration.js'
 import { validVoiceId } from '../domain/voice.js'
 import { logProviderError } from '../logging/providerError.js'
 import { noStore, speechLimiter } from '../middleware/contentSecurity.js'
+import { NarrationStream } from '../services/narrationStream.js'
+import { createTimingRecorder, getNarrationTimings, playIdFor } from '../services/narrationTimingService.js'
 import { createStorySpeechToken, readStorySpeechToken } from '../services/speechTokenService.js'
 import { streamStoryNarration } from '../services/textToSpeechService.js'
 import {
@@ -75,16 +77,38 @@ router.get('/narration/:token', noStore, async (req, res) => {
     const { data: audio } = await streamStoryNarration(text, payload.vid, { signal: controller.signal })
     if (controller.signal.aborted) return audio.destroy()
     res.setHeader('Content-Type', 'audio/mpeg')
-    audio.once('error', (error) => {
-      if (!controller.signal.aborted) logProviderError('story-narration', error)
-    })
-    // pipeline destroys both ends if either one fails or closes early.
-    pipeline(audio, res, () => {})
+    const timing = createTimingRecorder(req.user.id, playIdFor(req.params.token))
+    controller.signal.addEventListener('abort', timing.abort)
+    const speech = new NarrationStream({ onAlignment: timing.add, onEnd: timing.finish })
+    // Listen before pipeline does: it closes the response on failure, which
+    // would look like the listener leaving. One failure reaches both streams.
+    let logged = false
+    const logFailure = (error) => {
+      if (logged || controller.signal.aborted) return
+      logged = true
+      logProviderError('story-narration', error)
+    }
+    audio.once('error', logFailure)
+    speech.once('error', logFailure)
+    // pipeline destroys every stream if any one fails or closes early.
+    pipeline(audio, speech, res, () => {})
   } catch (error) {
     error.response?.data?.destroy?.()
     if (controller.signal.aborted) return
     logProviderError('story-narration', error)
     res.status(502).json({ error: 'Narration failed' })
+  }
+})
+
+// Word timings for the play that is streaming from the URL above.
+router.get('/narration/:token/timings', noStore, async (req, res) => {
+  if (!readStorySpeechToken(req.params.token, { userId: req.user.id })) {
+    return res.status(404).json({ error: 'Narration not found' })
+  }
+  try {
+    res.json(await getNarrationTimings(req.user.id, playIdFor(req.params.token)))
+  } catch (error) {
+    sendError(res, error, 'Narration failed')
   }
 })
 

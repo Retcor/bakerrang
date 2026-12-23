@@ -20,6 +20,14 @@ describe('Story Book API', () => {
     expect(JSON.stringify(request.mock.calls)).not.toContain('?prompt=')
   })
 
+  it('reads word timings from beside the audio URL', async () => {
+    const getJson = vi.fn().mockResolvedValue({ words: [], starts: [], done: false })
+    const api = createStoriesApi({ apiClient: { getJson }, apiBaseUrl: 'https://api.example.test' })
+    const { signal } = new AbortController()
+    await api.narrationTimings('https://api.example.test/storybook/narration/opaque', { signal })
+    expect(getJson).toHaveBeenCalledWith('https://api.example.test/storybook/narration/opaque/timings', { signal })
+  })
+
   it('uses an empty previous-page prompt for the first illustration', async () => {
     const request = vi.fn().mockResolvedValue({ ok: true, text: () => Promise.resolve('image') })
     const api = createStoriesApi({ apiClient: { request }, apiBaseUrl: '' })

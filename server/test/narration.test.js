@@ -11,6 +11,7 @@ import { _setOpenAI, narratedStory } from '../services/chatgptService.js'
 import {
   createSpeechToken, createStorySpeechToken, readSpeechToken, readStorySpeechToken
 } from '../services/speechTokenService.js'
+import { _setDb as _setTimingDb, playIdFor } from '../services/narrationTimingService.js'
 import { _setDb, getStorybooks } from '../services/storybookService.js'
 import { _setHttpClient } from '../services/textToSpeechService.js'
 import { FakeDb } from './helpers/fakeDb.js'
@@ -37,6 +38,7 @@ const stored = (id, userId, pages = [page()]) => ({ id, userId, title: 'Fox', pr
 beforeEach(() => {
   firestore = new FakeDb()
   _setDb(firestore)
+  _setTimingDb(firestore)
   _setAccessDb(firestore)
   firestore.seed('voices/voice-a', { id: 'voice-a', userId: 'A' })
   firestore.seed('voices/voice-b', { id: 'voice-b', userId: 'B' })
@@ -44,7 +46,7 @@ beforeEach(() => {
   firestore.seed('storybooks/story-b', stored('story-b', 'B'))
 })
 
-afterEach(() => { _setDb(); _setAccessDb(); _setOpenAI(); _setHttpClient() })
+afterEach(() => { _setDb(); _setTimingDb(); _setAccessDb(); _setOpenAI(); _setHttpClient() })
 after(async () => new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve())))
 
 const request = (path, { user = 'A', body, ...options } = {}) => fetch(`${baseUrl}${path}`, {
@@ -56,9 +58,15 @@ const post = (path, body, user) => request(path, { method: 'POST', body, user })
 const mint = async (storyId = 'story-a', body = { voiceId: 'voice-a', page: 1 }) => post(`/storybook/${storyId}/narration-tokens`, body)
 const token = (overrides = {}) => createStorySpeechToken({ userId: 'A', voiceId: 'voice-a', storyId: 'story-a', page: 1, ...overrides }).token
 
-const audioFrom = (content) => {
+const line = (audio, alignment = null) => `${JSON.stringify({ audio_base64: Buffer.from(audio).toString('base64'), alignment, normalized_alignment: null })}\n`
+const timed = (text, from = 0) => ({
+  characters: [...text],
+  character_start_times_seconds: [...text].map((character, index) => from + index / 10),
+  character_end_times_seconds: [...text].map((character, index) => from + (index + 1) / 10)
+})
+const audioFrom = (content, alignment) => {
   const stream = new PassThrough()
-  stream.end(content)
+  stream.end(line(content, alignment))
   return stream
 }
 
@@ -190,9 +198,10 @@ test('narration streams the saved page with the exact v4 request', async () => {
   assert.equal(await response.text(), 'mp3-bytes')
 
   const { signal, headers, ...options } = calls[0].options
-  assert.equal(calls[0].url, 'https://api.elevenlabs.io/v1/text-to-speech/voice-a/stream?output_format=mp3_44100_128')
+  assert.equal(calls[0].url, 'https://api.elevenlabs.io/v1/text-to-speech/voice-a/stream/with-timestamps?output_format=mp3_44100_128')
   assert.ok(signal instanceof AbortSignal)
   assert.equal(headers['xi-api-key'], process.env.ELEVEN_LABS_API_KEY)
+  assert.equal(headers.accept, 'application/json')
   assert.deepEqual(options, {
     method: 'POST',
     responseType: 'stream',
@@ -246,7 +255,7 @@ test('a provider failure is a sanitized 502 and a broken stream does not crash t
 
   _setHttpClient(async () => {
     const stream = new PassThrough()
-    stream.write('partial')
+    stream.write(line('partial'))
     setTimeout(() => stream.destroy(new Error(secret)), 20)
     return { data: stream }
   })
@@ -257,7 +266,7 @@ test('a provider failure is a sanitized 502 and a broken stream does not crash t
 
 test('a client disconnect aborts the upstream request and destroys its stream', async () => {
   const upstream = new PassThrough()
-  upstream.write('first')
+  upstream.write(line('first', timed('One two three')))
   let signal
   _setHttpClient(async (url, options) => { signal = options.signal; return { data: upstream } })
   const client = new AbortController()
@@ -267,6 +276,52 @@ test('a client disconnect aborts the upstream request and destroys its stream', 
   client.abort()
   await closed
   assert.equal(signal.aborted, true)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.notEqual(firestore.data('narration_timings/A')?.done, true)
+})
+
+test('timings are saved for the play and served only to its owner', async () => {
+  _setHttpClient(async () => {
+    const stream = new PassThrough()
+    stream.write(line('mp3-', timed('[whispers] Hush, sa')))
+    stream.end(line('bytes', timed('id the fox [sighs] .', 1.9)))
+    return { data: stream }
+  })
+  const value = token()
+  const url = `/storybook/narration/${value}`
+  const before = await request(`${url}/timings`)
+  assert.equal(before.status, 200)
+  assert.equal(before.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(await before.json(), { words: [], starts: [], done: false })
+
+  assert.equal(await (await request(url)).text(), 'mp3-bytes')
+  const expected = { words: ['Hush,', 'said', 'the', 'fox.'], starts: [1.1, 1.7, 2.2, 2.6], done: true }
+  assert.deepEqual(await (await request(`${url}/timings`)).json(), expected)
+  const saved = firestore.data('narration_timings/A')
+  assert.equal(saved.userId, 'A')
+  assert.equal(saved.playId, playIdFor(value))
+  assert.equal(JSON.stringify(saved).includes(value), false)
+  assert.deepEqual(firestore.paths().filter((path) => path.startsWith('narration_timings/')), ['narration_timings/A'])
+
+  const other = await request(`${url}/timings`, { user: 'B' })
+  assert.equal(other.status, 404)
+  assert.deepEqual(await other.json(), { error: 'Narration not found' })
+  assert.equal((await request('/storybook/narration/garbage/timings')).status, 404)
+
+  // A token for another play must not be given this play's words.
+  const stale = await request(`/storybook/narration/${token()}/timings`)
+  assert.deepEqual(await stale.json(), { words: [], starts: [], done: false })
+})
+
+test('a failing timing store does not affect the audio', async (t) => {
+  const logged = []
+  t.mock.method(console, 'error', (...args) => logged.push(JSON.stringify(args)))
+  _setTimingDb({ collection: () => ({ doc: () => ({ set: async () => { throw new Error('store-secret') } }) }) })
+  _setHttpClient(async () => ({ data: audioFrom('mp3-bytes', timed('One two three')) }))
+  const response = await request(`/storybook/narration/${token()}`)
+  assert.equal(await response.text(), 'mp3-bytes')
+  assert.equal(logged.length, 1)
+  assert.equal(logged[0].includes('store-secret'), false)
 })
 
 test('a disconnect before the provider answers also aborts the request', async () => {
@@ -289,4 +344,5 @@ test('a disconnect before the provider answers also aborts the request', async (
 test('story narration tokens are redacted from access logs', () => {
   assert.equal(sanitizeLogUrl('/storybook/narration/opaque-secret'), '/storybook/narration/:token')
   assert.equal(sanitizeLogUrl('/Storybook/Narration/opaque-secret?x=1'), '/Storybook/Narration/:token?x=[redacted]')
+  assert.equal(sanitizeLogUrl('/storybook/narration/opaque-secret/timings'), '/storybook/narration/:token/timings')
 })

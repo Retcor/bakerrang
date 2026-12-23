@@ -249,11 +249,23 @@ One streamed audio per page (this replaced the legacy ~220-character chunks, whi
   returns a 5-minute encrypted URL. `GET /storybook/narration/:token` re-checks ownership and streams
   `eleven_v4` MP3 (`stability 0.5`, `similarity_boost 0.75`). Stories without `narration` are read from the
   cleaned `reply`. A client disconnect aborts the provider request. Tokens are redacted from access logs.
+- **Word timings:** the provider is called at `/stream/with-timestamps`, which answers with newline-delimited
+  JSON (base64 audio plus per-character start times). `narrationStream.js` passes on the MP3 bytes only, and
+  `narrationWords.js` groups the characters into the words as displayed (no tags, no markdown, no space before
+  punctuation). They are saved to `narration_timings/{userId}`, one document per user overwritten by each
+  play, as `{playId, words, starts, done}`; `playId` is a truncated hash of the token. Writes are coalesced and
+  never delay audio, except that the response waits up to 2 s at the end for the final `done: true` write
+  (Cloud Run may throttle CPU afterwards). An aborted play is never marked done.
+  `GET /storybook/narration/:token/timings` returns `{words, starts, done}`, empty for any other play.
 - **Client:** one `<audio>` element per page. States: idle, loading (cancellable), playing, paused, plus error.
   Pause keeps the position; the paused state offers Resume and Stop (Stop returns to the voice menu). Narration
-  stops on page change, story change, unmount and end of audio. The page stays normally lit; there is no
-  text highlighting. Voices load lazily on first open; default = `sb.voice` if still present, else
+  stops on page change, story change, unmount and end of audio. Voices load lazily on first open; default = `sb.voice` if still present, else
   `isPrimary`, else first. Audio is **never cached** (no SW route; plain network media).
+- **Highlighting:** once audio plays, the client polls the timings (every 500 ms until the first words, then
+  every 1.2 s until `done`), quietly giving up on repeated failure. `NarratedText` wraps each word in a span
+  and tints the one being read, following `audio.currentTime` with `requestAnimationFrame`. A word is lit only
+  if the timed words match the page from the start up to that word. Nothing else on the page changes. The
+  token lasts 5 minutes, so timings not fetched by then are not highlighted.
 - **Deploy order:** the API must be deployed **before** the Story Book web app, which needs the narrated story
   response and the narration routes.
 
